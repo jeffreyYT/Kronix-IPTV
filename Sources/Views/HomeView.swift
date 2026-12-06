@@ -274,6 +274,7 @@ struct HeroCarousel: View {
     }
 
     private func play(_ item: HomeItem) {
+        Haptics.press()
         switch item {
         case .movie(let m):
             playback.play(m)

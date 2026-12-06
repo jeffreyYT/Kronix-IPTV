@@ -148,8 +148,11 @@ struct Library {
 
         // Films: nieuwste eerst (jaartal, daarna hoogste stream-ID = laatst toegevoegd).
         lib.movies = SortInfo.newestFirst(lib.movies)
-        for (group, list) in lib.moviesByGroup { lib.moviesByGroup[group] = SortInfo.newestFirst(list) }
-        lib.moviesAZ = lib.movies.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        // Groepen volgen de al gesorteerde volgorde (geen tweede sortering nodig).
+        var sortedGroups: [String: [MediaEntry]] = [:]
+        for movie in lib.movies { sortedGroups[movie.group, default: []].append(movie) }
+        lib.moviesByGroup = sortedGroups
+        lib.moviesAZ = SortInfo.alphabetical(lib.movies) { $0.name }
         var genreOfGroup: [String: [String]] = [:]
         for movie in lib.movies {
             let genres: [String]
@@ -181,7 +184,7 @@ struct Library {
         func newer(_ a: Series, _ b: Series) -> Bool { (newestEpisodeID[a.id] ?? 0) > (newestEpisodeID[b.id] ?? 0) }
         lib.series.sort(by: newer)
         for (group, list) in lib.seriesByGroup { lib.seriesByGroup[group] = list.sorted(by: newer) }
-        lib.seriesAZ = lib.series.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        lib.seriesAZ = SortInfo.alphabetical(lib.series) { $0.name }
         return lib
     }
 }
@@ -335,20 +338,35 @@ struct SubtitleStyle: Equatable {
 // MARK: - Sorteren
 
 enum SortInfo {
-    private static let parenYear = try! NSRegularExpression(pattern: #"\((19|20)\d{2}\)"#)
-    private static let trailingYear = try! NSRegularExpression(pattern: #"(?:^|\s)((?:19|20)\d{2})\s*$"#)
     private static let maxYear = Calendar.current.component(.year, from: Date()) + 1
 
+    /// Jaartal uit de titel zonder reguliere expressie (snel bij tienduizenden titels).
+    /// Herkent "(2021)" overal en een los jaartal aan het eind ("Dune 2021").
     static func year(_ name: String) -> Int? {
-        let ns = name as NSString
-        let range = NSRange(location: 0, length: ns.length)
-        if let m = parenYear.firstMatch(in: name, range: range) {
-            let text = ns.substring(with: m.range).trimmingCharacters(in: CharacterSet(charactersIn: "()"))
-            if let y = Int(text), y <= maxYear { return y }
+        let u = Array(name.utf8)
+        let n = u.count
+        guard n >= 4 else { return nil }
+        func digits(_ i: Int) -> Int? {
+            guard i >= 0, i + 4 <= n else { return nil }
+            var v = 0
+            for k in i..<(i + 4) {
+                let c = u[k]
+                guard c >= 48 && c <= 57 else { return nil }
+                v = v * 10 + Int(c - 48)
+            }
+            return (v >= 1900 && v <= maxYear) ? v : nil
         }
-        if let m = trailingYear.firstMatch(in: name, range: range), m.numberOfRanges > 1 {
-            if let y = Int(ns.substring(with: m.range(at: 1))), y <= maxYear { return y }
+        // "(jjjj)"
+        var i = n - 6
+        while i >= 0 {
+            if u[i] == 40, u[i + 5] == 41, let y = digits(i + 1) { return y }
+            i -= 1
         }
+        // los jaartal aan het eind
+        var end = n
+        while end > 0 && u[end - 1] == 32 { end -= 1 }
+        let start = end - 4
+        if start >= 0, start == 0 || u[start - 1] == 32, let y = digits(start) { return y }
         return nil
     }
 
@@ -364,6 +382,12 @@ enum SortInfo {
     static func newestFirst(_ list: [MediaEntry]) -> [MediaEntry] {
         let keyed = list.map { (entry: $0, year: year($0.name) ?? 0, id: streamID($0.url)) }
         return keyed.sorted { ($0.year, $0.id) > ($1.year, $1.id) }.map { $0.entry }
+    }
+
+    /// Sorteert op een vooraf berekende sleutel (veel sneller dan steeds opnieuw vergelijken).
+    static func alphabetical<T>(_ list: [T], name: (T) -> String) -> [T] {
+        let keyed = list.map { (item: $0, key: name($0).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)) }
+        return keyed.sorted { $0.key < $1.key }.map { $0.item }
     }
 }
 

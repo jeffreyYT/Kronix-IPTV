@@ -6,8 +6,18 @@ struct ProfilePickerView: View {
     @State private var appeared = false
     @State private var chosen: UUID?
     @State private var editing = false
-    @State private var editorProfile: Profile?
-    @State private var showNew = false
+    @State private var editor: EditorTarget?
+
+    private enum EditorTarget: Identifiable {
+        case new
+        case edit(Profile)
+        var id: String {
+            switch self {
+            case .new: return "new"
+            case .edit(let p): return p.id.uuidString
+            }
+        }
+    }
 
     private let columns = [GridItem(.adaptive(minimum: 120, maximum: 160), spacing: 26)]
 
@@ -46,7 +56,8 @@ struct ProfilePickerView: View {
                     }
                     if profiles.profiles.count < 6 {
                         Button {
-                            showNew = true
+                            Haptics.tap()
+                            editor = .new
                         } label: {
                             VStack(spacing: 10) {
                                 RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -76,18 +87,19 @@ struct ProfilePickerView: View {
             appeared = false
             DispatchQueue.main.async { appeared = true }
         }
-        .sheet(item: $editorProfile) { profile in
-            ProfileEditorSheet(existing: profile)
-        }
-        .sheet(isPresented: $showNew) {
-            ProfileEditorSheet(existing: nil)
+        .sheet(item: $editor) { target in
+            switch target {
+            case .new: ProfileEditorSheet(existing: nil)
+            case .edit(let profile): ProfileEditorSheet(existing: profile)
+            }
         }
     }
 
     private func profileTile(_ profile: Profile) -> some View {
         Button {
             if editing {
-                editorProfile = profile
+                Haptics.tap()
+                editor = .edit(profile)
             } else {
                 choose(profile)
             }
@@ -114,6 +126,7 @@ struct ProfilePickerView: View {
     }
 
     private func choose(_ profile: Profile) {
+        Haptics.press()
         chosen = profile.id
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
             profiles.select(profile)

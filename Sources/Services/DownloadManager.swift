@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import CryptoKit
 import UserNotifications
 
@@ -32,6 +33,8 @@ struct DownloadItem: Identifiable, Codable, Equatable {
 final class DownloadIndex: ObservableObject {
     @Published var completed: Set<String> = []
     @Published var activeCount = 0
+    @Published var totalBytes: Int64 = 0
+    @Published var hasItems = false
 
     func isDownloaded(_ entry: MediaEntry) -> Bool { completed.contains(entry.url) }
 }
@@ -95,6 +98,9 @@ final class DownloadManager: NSObject, ObservableObject {
         if done != index.completed { index.completed = done }
         let active = items.filter { $0.state == .downloading }.count
         if active != index.activeCount { index.activeCount = active }
+        let bytes = items.filter { $0.state == .completed }.reduce(Int64(0)) { $0 + max($1.bytesWritten, $1.bytesExpected) }
+        if bytes != index.totalBytes { index.totalBytes = bytes }
+        if index.hasItems != !items.isEmpty { index.hasItems = !items.isEmpty }
     }
 
     // MARK: - Opvragen
@@ -148,6 +154,7 @@ final class DownloadManager: NSObject, ObservableObject {
     }
 
     func pause(_ entry: MediaEntry) {
+        Haptics.tap()
         let id = entry.url
         pausing.insert(id)
         update(id) { $0.state = .paused }
@@ -165,6 +172,7 @@ final class DownloadManager: NSObject, ObservableObject {
     func resume(_ entry: MediaEntry) { start(entry) }
 
     func remove(_ entry: MediaEntry) {
+        Haptics.warning()
         let id = entry.url
         session.getAllTasks { tasks in
             tasks.filter { $0.taskDescription == id }.forEach { $0.cancel() }
@@ -321,6 +329,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
                     $0.errorText = nil
                 }
                 self.save()
+                if UIApplication.shared.applicationState == .active { Haptics.success() }
                 if let item = self.items.first(where: { $0.id == id }) { self.notifyFinished(item) }
             }
         } catch {

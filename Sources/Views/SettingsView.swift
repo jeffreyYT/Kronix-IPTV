@@ -3,7 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var userData: UserDataStore
-    @EnvironmentObject private var downloads: DownloadManager
+    @EnvironmentObject private var downloadIndex: DownloadIndex
     @EnvironmentObject private var profiles: ProfileStore
     @State private var showAddURL = false
     @State private var showImporter = false
@@ -74,9 +74,11 @@ struct SettingsView: View {
                     Picker("Standaard audio", selection: $userData.defaultAudio) {
                         ForEach(LanguageOption.audioOptions) { Text($0.label).tag($0) }
                     }
+                    .pickerStyle(.navigationLink)
                     Picker("Standaard ondertiteling", selection: $userData.defaultSubtitle) {
                         ForEach(LanguageOption.subtitleOptions) { Text($0.label).tag($0) }
                     }
+                    .pickerStyle(.navigationLink)
                 }
 
                 Section {
@@ -91,11 +93,23 @@ struct SettingsView: View {
                     HStack {
                         Text("Opslag downloads")
                         Spacer()
-                        Text(downloads.totalBytesOnDisk.fileSizeText).foregroundStyle(.secondary)
+                        Text(downloadIndex.totalBytes.fileSizeText).foregroundStyle(.secondary)
                     }
                     Button("Alle downloads verwijderen", role: .destructive) { confirmDeleteDownloads = true }
-                        .disabled(downloads.items.isEmpty)
+                        .disabled(!downloadIndex.hasItems)
+                        .confirmationDialog("Alle downloads verwijderen?", isPresented: $confirmDeleteDownloads, titleVisibility: .visible) {
+                            Button("Verwijderen", role: .destructive) {
+                                Haptics.warning()
+                                DownloadManager.shared.removeAll()
+                            }
+                        }
                     Button("Kijkgeschiedenis wissen", role: .destructive) { confirmResetProgress = true }
+                        .confirmationDialog("Kijkgeschiedenis wissen?", isPresented: $confirmResetProgress, titleVisibility: .visible) {
+                            Button("Wissen", role: .destructive) {
+                                Haptics.warning()
+                                userData.clearAllProgress()
+                            }
+                        }
                 } header: {
                     Text("Opslag")
                 } footer: {
@@ -126,12 +140,6 @@ struct SettingsView: View {
             .sheet(isPresented: $showAddURL) { AddPlaylistSheet() }
             .fileImporter(isPresented: $showImporter, allowedContentTypes: PlaylistImportButtons.types) { result in
                 if case .success(let url) = result { library.importFile(url) }
-            }
-            .confirmationDialog("Alle downloads verwijderen?", isPresented: $confirmDeleteDownloads, titleVisibility: .visible) {
-                Button("Verwijderen", role: .destructive) { downloads.removeAll() }
-            }
-            .confirmationDialog("Kijkgeschiedenis wissen?", isPresented: $confirmResetProgress, titleVisibility: .visible) {
-                Button("Wissen", role: .destructive) { userData.clearAllProgress() }
             }
             .confirmationDialog("Playlist verwijderen?",
                                 isPresented: Binding(get: { playlistToDelete != nil },

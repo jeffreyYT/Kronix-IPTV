@@ -1,20 +1,29 @@
 import SwiftUI
 
-/// Sorteerkeuze in de navigatiebalk.
+/// Sorteerkeuze in de navigatiebalk (stabiel paneel, geen uitklapmenu).
 struct SortMenu: View {
     @Binding var sortAZ: Bool
+    @State private var showOptions = false
 
     var body: some View {
-        Menu {
-            Picker("Sorteren", selection: $sortAZ.animation(.easeInOut(duration: 0.25))) {
-                Label("Nieuwste eerst", systemImage: "clock.arrow.circlepath").tag(false)
-                Label("A – Z", systemImage: "textformat").tag(true)
-            }
+        Button {
+            Haptics.tap()
+            showOptions = true
         } label: {
             Image(systemName: "arrow.up.arrow.down.circle")
                 .font(.title3)
                 .foregroundStyle(.white)
         }
+        .confirmationDialog("Sorteren", isPresented: $showOptions, titleVisibility: .visible) {
+            Button(sortAZ ? "Nieuwste eerst" : "Nieuwste eerst ✓") { choose(false) }
+            Button(sortAZ ? "A – Z ✓" : "A – Z") { choose(true) }
+        }
+    }
+
+    private func choose(_ value: Bool) {
+        guard value != sortAZ else { return }
+        Haptics.selection()
+        withAnimation(.easeInOut(duration: 0.25)) { sortAZ = value }
     }
 }
 
@@ -100,7 +109,7 @@ struct GenreMoviesView: View {
 
     private var movies: [MediaEntry] {
         let list = library.library.movieGenres[genre.id] ?? []
-        return sortAZ ? list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } : list
+        return sortAZ ? SortInfo.alphabetical(list) { $0.name } : list
     }
 
     var body: some View {

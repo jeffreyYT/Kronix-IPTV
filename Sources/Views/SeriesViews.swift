@@ -116,12 +116,8 @@ struct SeriesListView: View {
                 if !Task.isCancelled { withAnimation(.easeInOut(duration: 0.2)) { query = search } }
             }
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    HStack(spacing: 14) {
-                        SortMenu(sortAZ: $sortAZ)
-                        ProfileToolbarButton()
-                    }
-                }
+                ToolbarItem(placement: .navigationBarTrailing) { SortMenu(sortAZ: $sortAZ) }
+                ToolbarItem(placement: .navigationBarTrailing) { ProfileToolbarButton() }
             }
             .navigationDestination(for: Series.self) { series in
                 SeriesDetailView(series: series).zoomDestination(series.id, in: zoom)
@@ -186,6 +182,7 @@ struct SeriesDetailView: View {
                 VStack(spacing: 12) {
                     if let next = Self.nextUp(in: series, userData: userData) {
                         Button {
+                            Haptics.press()
                             playback.play(next.entry)
                         } label: {
                             Label(next.resume ? "Verder kijken · \(next.entry.episodeCode)" : "Afspelen · \(next.entry.episodeCode)",
@@ -204,6 +201,7 @@ struct SeriesDetailView: View {
                         .buttonStyle(SecondaryButtonStyle())
 
                         Button {
+                            Haptics.press()
                             downloads.startAll(episodes)
                         } label: {
                             Label("Download seizoen", systemImage: "arrow.down.circle")
@@ -242,6 +240,7 @@ struct SeriesDetailView: View {
                               let i = series.seasonNumbers.firstIndex(of: season) else { return }
                         let next = value.translation.width < 0 ? i + 1 : i - 1
                         guard series.seasonNumbers.indices.contains(next) else { return }
+                        Haptics.selection()
                         direction = value.translation.width < 0 ? .trailing : .leading
                         withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { season = series.seasonNumbers[next] }
                     }
@@ -259,6 +258,7 @@ struct SeriesDetailView: View {
             if showSeasonPicker {
                 SeasonPickerOverlay(series: series, selected: season) { picked in
                     if let picked, picked != season {
+                        Haptics.selection()
                         direction = picked > season ? .trailing : .leading
                         withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { season = picked }
                     }
@@ -276,6 +276,7 @@ struct SeriesDetailView: View {
     private var seasonBar: some View {
         HStack(spacing: 12) {
             Button {
+                Haptics.tap()
                 withAnimation(.easeInOut(duration: 0.25)) { showSeasonPicker = true }
             } label: {
                 HStack(spacing: 10) {
@@ -462,9 +463,11 @@ struct SeasonLanguageSheet: View {
                     Picker("Audio", selection: $audio) {
                         ForEach(LanguageOption.audioOptions) { Text($0.label).tag($0) }
                     }
+                    .pickerStyle(.navigationLink)
                     Picker("Ondertiteling", selection: $subtitle) {
                         ForEach(LanguageOption.subtitleOptions) { Text($0.label).tag($0) }
                     }
+                    .pickerStyle(.navigationLink)
                 } header: {
                     Text(Series.seasonTitle(season))
                 } footer: {
@@ -485,6 +488,7 @@ struct SeasonLanguageSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Opslaan") {
+                        Haptics.success()
                         userData.setPreference(SeasonPreference(audio: audio, subtitle: subtitle),
                                                seriesKey: series.id,
                                                seasons: allSeasons ? series.seasonNumbers : [season])

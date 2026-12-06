@@ -118,41 +118,95 @@ struct ProfileAvatar: View {
     }
 }
 
-/// Profielknop rechtsboven: snel wisselen, profielen beheren en instellingen.
+/// Profielknop rechtsboven: opent een stabiel paneel (geen uitklapmenu dat kan haperen).
 struct ProfileToolbarButton: View {
     @EnvironmentObject private var profiles: ProfileStore
+    @State private var showSheet = false
 
     var body: some View {
-        Menu {
-            ForEach(profiles.profiles) { p in
-                Button {
-                    withAnimation(.easeInOut) { profiles.select(p) }
-                } label: {
-                    if p.id == profiles.activeID {
-                        Label("\(p.emoji) \(p.name)", systemImage: "checkmark")
-                    } else {
-                        Text("\(p.emoji) \(p.name)")
-                    }
-                }
-            }
-            Divider()
-            Button {
-                withAnimation(kronixSpring) { profiles.showPicker = true }
-            } label: {
-                Label("Profielen beheren", systemImage: "person.2.fill")
-            }
-            Button {
-                profiles.showSettings = true
-            } label: {
-                Label("Instellingen", systemImage: "gearshape.fill")
-            }
+        Button {
+            Haptics.tap()
+            showSheet = true
         } label: {
             if let p = profiles.active {
                 ProfileAvatar(profile: p, size: 32)
             } else {
-                Image(systemName: "person.crop.circle")
+                Image(systemName: "person.crop.circle").font(.title2)
             }
         }
+        .buttonStyle(PressableStyle())
+        .sheet(isPresented: $showSheet) {
+            ProfileSwitcherSheet()
+                .presentationDetents([.height(340), .medium])
+                .presentationDragIndicator(.visible)
+        }
+    }
+}
+
+struct ProfileSwitcherSheet: View {
+    @EnvironmentObject private var profiles: ProfileStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 22) {
+            Text("Wie kijkt er?")
+                .font(.title3.weight(.bold))
+                .padding(.top, 22)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 18) {
+                    ForEach(profiles.profiles) { p in
+                        Button {
+                            Haptics.press()
+                            withAnimation(.easeInOut) { profiles.select(p) }
+                            dismiss()
+                        } label: {
+                            VStack(spacing: 8) {
+                                ProfileAvatar(profile: p, size: 70)
+                                    .overlay {
+                                        if p.id == profiles.activeID {
+                                            RoundedRectangle(cornerRadius: 70 * 0.18, style: .continuous)
+                                                .strokeBorder(Color.white, lineWidth: 3)
+                                        }
+                                    }
+                                Text(p.name)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(p.id == profiles.activeID ? Color.white : Color.secondary)
+                                    .lineLimit(1)
+                                    .frame(width: 80)
+                            }
+                        }
+                        .buttonStyle(PressableStyle())
+                    }
+                }
+                .padding(.horizontal, 24)
+            }
+
+            VStack(spacing: 10) {
+                Button {
+                    dismiss()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        withAnimation(kronixSpring) { profiles.showPicker = true }
+                    }
+                } label: {
+                    Label("Profielen beheren", systemImage: "person.2.fill")
+                }
+                .buttonStyle(SecondaryButtonStyle())
+
+                Button {
+                    dismiss()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { profiles.showSettings = true }
+                } label: {
+                    Label("Instellingen", systemImage: "gearshape.fill")
+                }
+                .buttonStyle(SecondaryButtonStyle())
+            }
+            .padding(.horizontal, 24)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity)
+        .background(Theme.background.ignoresSafeArea())
+        .preferredColorScheme(.dark)
     }
 }
 
@@ -241,6 +295,7 @@ struct CategoryChips: View {
 
     private func chip(_ title: String, id: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button {
+            Haptics.selection()
             withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { action() }
         } label: {
             Text(title)
@@ -469,7 +524,10 @@ struct AddPlaylistSheet: View {
                             busy = true
                             library.addPlaylist(name: name, urlString: url) { ok in
                                 busy = false
-                                if ok { dismiss() }
+                                if ok {
+                                    Haptics.success()
+                                    dismiss()
+                                }
                             }
                         }
                         .disabled(url.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -485,13 +543,21 @@ struct DownloadControl: View {
     let entry: MediaEntry
     var compact = false
     @EnvironmentObject private var downloads: DownloadManager
+    @State private var confirmDelete = false
 
     var body: some View {
         let item = downloads.item(for: entry)
-        if compact {
-            compactView(item)
-        } else {
-            fullView(item)
+        Group {
+            if compact {
+                compactView(item)
+            } else {
+                fullView(item)
+            }
+        }
+        .confirmationDialog("Download verwijderen?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Verwijderen", role: .destructive) { downloads.remove(entry) }
+        } message: {
+            Text("De aflevering of film is daarna alleen nog online te bekijken.")
         }
     }
 
@@ -514,15 +580,15 @@ struct DownloadControl: View {
                 }
                 .buttonStyle(.plain)
             case .completed:
-                Menu {
-                    Button(role: .destructive) { downloads.remove(entry) } label: {
-                        Label("Download verwijderen", systemImage: "trash")
-                    }
+                Button {
+                    Haptics.tap()
+                    confirmDelete = true
                 } label: {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.title2)
                         .foregroundStyle(Theme.accent2)
                 }
+                .buttonStyle(.plain)
             case .failed:
                 Button { downloads.start(entry) } label: {
                     Image(systemName: "exclamationmark.arrow.circlepath")
@@ -532,7 +598,10 @@ struct DownloadControl: View {
                 .buttonStyle(.plain)
             }
         } else {
-            Button { downloads.start(entry) } label: {
+            Button {
+                Haptics.press()
+                downloads.start(entry)
+            } label: {
                 Image(systemName: "arrow.down.circle")
                     .font(.title2)
                     .foregroundStyle(.white.opacity(0.85))
@@ -556,10 +625,9 @@ struct DownloadControl: View {
                 }
                 .buttonStyle(SecondaryButtonStyle())
             case .completed:
-                Menu {
-                    Button(role: .destructive) { downloads.remove(entry) } label: {
-                        Label("Download verwijderen", systemImage: "trash")
-                    }
+                Button {
+                    Haptics.tap()
+                    confirmDelete = true
                 } label: {
                     Label("Gedownload – offline beschikbaar", systemImage: "checkmark.circle.fill")
                         .font(.headline)
@@ -575,7 +643,10 @@ struct DownloadControl: View {
                 .buttonStyle(SecondaryButtonStyle())
             }
         } else {
-            Button { downloads.start(entry) } label: {
+            Button {
+                Haptics.press()
+                downloads.start(entry)
+            } label: {
                 Label("Downloaden", systemImage: "arrow.down.circle")
             }
             .buttonStyle(SecondaryButtonStyle())

@@ -50,7 +50,10 @@ struct MoviesView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
                             if query.isEmpty {
-                                Picker("Weergave", selection: $showGenres.animation(.easeInOut(duration: 0.25))) {
+                                Picker("Weergave", selection: Binding(get: { showGenres }, set: { value in
+                                    Haptics.selection()
+                                    withAnimation(.easeInOut(duration: 0.25)) { showGenres = value }
+                                })) {
                                     Text("Ontdekken").tag(false)
                                     Text("Genres").tag(true)
                                 }
@@ -125,12 +128,8 @@ struct MoviesView: View {
                 if !Task.isCancelled { withAnimation(.easeInOut(duration: 0.2)) { query = search } }
             }
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    HStack(spacing: 14) {
-                        SortMenu(sortAZ: $sortAZ)
-                        ProfileToolbarButton()
-                    }
-                }
+                ToolbarItem(placement: .navigationBarTrailing) { SortMenu(sortAZ: $sortAZ) }
+                ToolbarItem(placement: .navigationBarTrailing) { ProfileToolbarButton() }
             }
             .navigationDestination(for: MediaEntry.self) { movie in
                 MovieDetailView(entry: movie).zoomDestination(movie.url, in: zoom)

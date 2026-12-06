@@ -50,7 +50,10 @@ struct DownloadsView: View {
                                 ForEach(movies) { item in
                                     DownloadRow(item: item)
                                         .contentShape(Rectangle())
-                                        .onTapGesture { playback.play(item.entry) }
+                                        .onTapGesture {
+                                        Haptics.press()
+                                        playback.play(item.entry)
+                                    }
                                 }
                                 .onDelete { idx in
                                     let list = movies
@@ -64,7 +67,10 @@ struct DownloadsView: View {
                                 ForEach(group.items) { item in
                                     DownloadRow(item: item)
                                         .contentShape(Rectangle())
-                                        .onTapGesture { playback.play(item.entry) }
+                                        .onTapGesture {
+                                        Haptics.press()
+                                        playback.play(item.entry)
+                                    }
                                 }
                                 .onDelete { idx in
                                     idx.forEach { downloads.remove(group.items[$0].entry) }

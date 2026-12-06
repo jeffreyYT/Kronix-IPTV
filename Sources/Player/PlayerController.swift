@@ -152,6 +152,7 @@ final class PlayerController: ObservableObject {
 
     func skip(seconds: Int) {
         guard durationMs > 0 else { return }
+        Haptics.tap()
         let target = max(0, min(durationMs - 1_000, timeMs + seconds * 1_000))
         engine.seek(toMs: target)
         timeMs = target
@@ -165,33 +166,41 @@ final class PlayerController: ObservableObject {
     }
 
     func selectAudio(_ id: String) {
+        Haptics.selection()
         userChoseAudio = true
         engine.selectAudio(id)
         currentAudio = id
     }
 
     func selectSubtitle(_ id: String?) {
+        Haptics.selection()
         userChoseSubtitle = true
         engine.selectSubtitle(id)
         currentSubtitle = id
     }
 
-    func togglePiP() { engine.togglePiP() }
+    func togglePiP() {
+        Haptics.rigid()
+        engine.togglePiP()
+    }
 
     // MARK: - Snelheid & slaaptimer
 
     func setRate(_ newRate: Float) {
+        Haptics.selection()
         rate = newRate
         engine.setRate(newRate)
     }
 
     /// Slaaptimer in minuten; nil zet hem uit.
     func setSleepTimer(minutes: Int?) {
+        if minutes != nil { Haptics.success() } else { Haptics.tap() }
         sleepAtEpisodeEnd = false
         sleepEndsAt = minutes.map { Date().addingTimeInterval(TimeInterval($0 * 60)) }
     }
 
     func setSleepAtEpisodeEnd() {
+        Haptics.success()
         sleepEndsAt = nil
         sleepAtEpisodeEnd = true
     }
@@ -205,6 +214,7 @@ final class PlayerController: ObservableObject {
 
     func playNext() {
         guard let next = nextEpisode else { return }
+        Haptics.press()
         markWatched()
         load(next)
     }
@@ -364,6 +374,7 @@ final class PlayerController: ObservableObject {
         if state == .error {
             if !fallbackToVLC() && errorText == nil {
                 errorText = "Deze stream kan niet worden afgespeeld."
+                Haptics.error()
             }
             return
         }
@@ -371,6 +382,7 @@ final class PlayerController: ObservableObject {
         if !hasPlayed && Date().timeIntervalSince(openedAt) > timeout && errorText == nil {
             if !fallbackToVLC() {
                 errorText = "De stream reageert niet. Controleer je verbinding of probeer het opnieuw."
+                Haptics.error()
             }
             return
         }
@@ -466,6 +478,7 @@ final class PlayerController: ObservableObject {
             return
         }
         if entry.kind == .episode, userData.autoNext, nextEpisode != nil {
+            Haptics.gentle()
             countdown = 5
             countdownTimer?.invalidate()
             let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in

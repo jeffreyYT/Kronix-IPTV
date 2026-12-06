@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 final class LibraryStore: ObservableObject {
     @Published private(set) var playlists: [Playlist] = []
@@ -9,7 +10,9 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var isProcessing = false
     private var processingID: UUID?
     @Published private(set) var loadingMessage = ""
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? {
+        didSet { if errorMessage != nil { Haptics.error() } }
+    }
 
     static let userAgent = "VLC/3.0.20 LibVLC/3.0.20"
 

@@ -1,19 +1,146 @@
 import SwiftUI
 import UIKit
 import AVFoundation
+import CoreHaptics
 
+/// Trilfeedback (Taptic Engine) voor de hele app, centraal op één plek.
 enum Haptics {
-    static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-    static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+    private static let light = UIImpactFeedbackGenerator(style: .light)
+    private static let medium = UIImpactFeedbackGenerator(style: .medium)
+    private static let soft = UIImpactFeedbackGenerator(style: .soft)
+    private static let rigidGen = UIImpactFeedbackGenerator(style: .rigid)
+    private static let selectionGen = UISelectionFeedbackGenerator()
+    private static let notify = UINotificationFeedbackGenerator()
+
+    /// Licht tikje: knoppen, overslaan.
+    static func tap() { light.impactOccurred() }
+    /// Stevige tik: afspelen starten, profiel kiezen.
+    static func press() { medium.impactOccurred() }
+    /// Zacht: mini-player in- en uitklappen.
+    static func gentle() { soft.impactOccurred(intensity: 0.8) }
+    /// Kort en strak: aan/uit-acties zoals beeld-in-beeld.
+    static func rigid() { rigidGen.impactOccurred(intensity: 0.7) }
+    /// Klikje bij het wisselen van keuze: tabbladen, categorieën, seizoenen, sporen.
+    static func selection() { selectionGen.selectionChanged() }
+    static func success() { notify.notificationOccurred(.success) }
+    static func warning() { notify.notificationOccurred(.warning) }
+    static func error() { notify.notificationOccurred(.error) }
 }
 
-/// Het officiële Kronix-logo (uit de asset catalog).
+// MARK: - Kronix-logo als vector (uit kronix-logo.svg)
+
+/// Eén vlak van het logo in SVG-coördinaten; wordt geschaald naar het vierkante kader.
+private struct LogoPiece: Shape {
+    let points: [CGPoint]
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.addLines(points.map { LogoGeometry.map($0, in: rect) })
+        path.closeSubpath()
+        return path
+    }
+}
+
+private enum LogoGeometry {
+    // Omhullende van het logo in het SVG: x 97…1303, y 172…1228 → vierkant van 1206 breed.
+    static let minX: CGFloat = 97
+    static let minY: CGFloat = 172 - 75
+    static let side: CGFloat = 1206
+
+    static func map(_ p: CGPoint, in rect: CGRect) -> CGPoint {
+        CGPoint(x: rect.minX + (p.x - minX) / side * rect.width,
+                y: rect.minY + (p.y - minY) / side * rect.height)
+    }
+
+    static func unit(_ x: CGFloat, _ y: CGFloat) -> UnitPoint {
+        UnitPoint(x: (x - minX) / side, y: (y - minY) / side)
+    }
+
+    private static func pts(_ list: [(CGFloat, CGFloat)]) -> [CGPoint] { list.map { CGPoint(x: $0.0, y: $0.1) } }
+
+    static let bar = pts([(97, 172), (343, 172), (343, 923), (97, 923)])
+    static let barShadow = pts([(343, 676), (780, 243), (1030, 243), (97, 1228), (97, 920)])
+    static let diag = pts([(97, 920), (780, 243), (1030, 243), (97, 1228)])
+    static let xBack = pts([(352.9, 1228), (584.9, 1228), (1284.9, 491), (1052.9, 491)])
+    static let xFront = pts([(700.9, 656), (1302.9, 1228), (1012.9, 1228), (563.4, 800.7)])
+}
+
+private extension Color {
+    init(hex: UInt32) {
+        self.init(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+    }
+}
+
+/// Het Kronix-logo, scherp op elk formaat. De delen kunnen los worden ingeschoven voor de intro.
+struct KronixLogoView: View {
+    var bar = true
+    var diag = true
+    var xBack = true
+    var xFront = true
+
+    var body: some View {
+        GeometryReader { geo in
+            let s = geo.size.width
+            let shadow = Color(hex: 0x000A40)
+            ZStack {
+                // Verticale balk + zachte schaduw van de diagonaal erop
+                ZStack {
+                    LogoPiece(points: LogoGeometry.bar)
+                        .fill(LinearGradient(colors: [Color(hex: 0x004EFF), Color(hex: 0x0526A8)],
+                                             startPoint: LogoGeometry.unit(0, 172), endPoint: LogoGeometry.unit(0, 923)))
+                    LogoPiece(points: LogoGeometry.barShadow)
+                        .fill(shadow)
+                        .blur(radius: s * 10 / 1206)
+                        .opacity(diag ? 0.35 : 0)
+                        .mask(LogoPiece(points: LogoGeometry.bar))
+                }
+                .opacity(bar ? 1 : 0)
+                .offset(y: bar ? 0 : s * 0.09)
+
+                LogoPiece(points: LogoGeometry.diag)
+                    .fill(LinearGradient(stops: [
+                        .init(color: Color(hex: 0x0057FF), location: 0),
+                        .init(color: Color(hex: 0x0049FF), location: 0.45),
+                        .init(color: Color(hex: 0x0A1F8F), location: 1)
+                    ], startPoint: LogoGeometry.unit(1030, 243), endPoint: LogoGeometry.unit(97, 1228)))
+                    .opacity(diag ? 1 : 0)
+                    .offset(x: diag ? 0 : s * 0.08, y: diag ? 0 : -s * 0.08)
+
+                // X: achterste streep + schaduw van de voorste
+                ZStack {
+                    LogoPiece(points: LogoGeometry.xBack)
+                        .fill(LinearGradient(stops: [
+                            .init(color: Color(hex: 0x0057FF), location: 0),
+                            .init(color: Color(hex: 0x0045F5), location: 0.4),
+                            .init(color: Color(hex: 0x0A1F8F), location: 1)
+                        ], startPoint: LogoGeometry.unit(1284.9, 491), endPoint: LogoGeometry.unit(352.9, 1228)))
+                    LogoPiece(points: LogoGeometry.xFront)
+                        .fill(shadow)
+                        .blur(radius: s * 10 / 1206)
+                        .opacity(xFront ? 0.35 : 0)
+                        .mask(LogoPiece(points: LogoGeometry.xBack))
+                }
+                .opacity(xBack ? 1 : 0)
+                .offset(x: xBack ? 0 : s * 0.08, y: xBack ? 0 : -s * 0.08)
+
+                LogoPiece(points: LogoGeometry.xFront)
+                    .fill(LinearGradient(stops: [
+                        .init(color: Color(hex: 0x0628A8), location: 0),
+                        .init(color: Color(hex: 0x003CF0), location: 0.35),
+                        .init(color: Color(hex: 0x004CFF), location: 1)
+                    ], startPoint: LogoGeometry.unit(562.9, 728), endPoint: LogoGeometry.unit(1302.9, 1228)))
+                    .opacity(xFront ? 1 : 0)
+                    .offset(x: xFront ? 0 : s * 0.08, y: xFront ? 0 : s * 0.08)
+            }
+        }
+        .aspectRatio(1, contentMode: .fit)
+    }
+}
+
+/// Logo zoals overal in de app gebruikt.
 struct KronixMonogram: View {
     var body: some View {
-        Image("KronixLogo")
-            .resizable()
-            .interpolation(.high)
-            .aspectRatio(contentMode: .fit)
+        KronixLogoView()
     }
 }
 
@@ -53,216 +180,194 @@ struct KronixToolbarLogo: View {
     }
 }
 
-/// Filmische intro: lichtstralen, inslag met schokgolf en vonken, glans, letter-voor-letter
-/// woordmerk en een zoom door blauwe linten de app in. Tik om over te slaan.
+/// Trilpatroon voor de intro, precies gelijk met beeld en geluid (Core Haptics).
+final class IntroHaptics {
+    private var engine: CHHapticEngine?
+
+    func play() {
+        guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return }
+        do {
+            let engine = try CHHapticEngine()
+            try engine.start()
+            self.engine = engine
+            let events = [
+                // Zacht aanzwellend gezoem terwijl het logo oplicht
+                CHHapticEvent(eventType: .hapticContinuous, parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.35),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.15)
+                ], relativeTime: 0.15, duration: 0.85),
+                // Fijne tikjes als de losse delen binnenschuiven
+                CHHapticEvent(eventType: .hapticTransient, parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.35),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.5)
+                ], relativeTime: 0.45),
+                CHHapticEvent(eventType: .hapticTransient, parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.45),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.5)
+                ], relativeTime: 0.65),
+                CHHapticEvent(eventType: .hapticTransient, parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.55),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.5)
+                ], relativeTime: 0.83),
+                // Het "klik" als het logo compleet is
+                CHHapticEvent(eventType: .hapticTransient, parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.9),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.55)
+                ], relativeTime: 1.05),
+                CHHapticEvent(eventType: .hapticTransient, parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.35),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.3)
+                ], relativeTime: 1.17),
+                // Fijn tikje als het woordmerk verschijnt
+                CHHapticEvent(eventType: .hapticTransient, parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.3),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.8)
+                ], relativeTime: 1.45),
+                // Zachte uitademing bij het openen van de app
+                CHHapticEvent(eventType: .hapticContinuous, parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.25),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.1)
+                ], relativeTime: 2.45, duration: 0.4)
+            ]
+            let rise = CHHapticParameterCurve(parameterID: .hapticIntensityControl, controlPoints: [
+                CHHapticParameterCurve.ControlPoint(relativeTime: 0, value: 0.15),
+                CHHapticParameterCurve.ControlPoint(relativeTime: 0.85, value: 1.0)
+            ], relativeTime: 0.15)
+            let fall = CHHapticParameterCurve(parameterID: .hapticIntensityControl, controlPoints: [
+                CHHapticParameterCurve.ControlPoint(relativeTime: 0, value: 1.0),
+                CHHapticParameterCurve.ControlPoint(relativeTime: 0.4, value: 0.0)
+            ], relativeTime: 2.45)
+            let pattern = try CHHapticPattern(events: events, parameterCurves: [rise, fall])
+            let player = try engine.makePlayer(with: pattern)
+            try player.start(atTime: CHHapticTimeImmediate)
+        } catch {
+            engine = nil
+        }
+    }
+
+    func stop() {
+        engine?.stop(completionHandler: nil)
+        engine = nil
+    }
+}
+
+/// Ingetogen, premium intro: het logo licht op vanuit het donker en kantelt op zijn plek,
+/// een zachte gloed en lichtglans, daarna het woordmerk en een rustige overgang naar de app.
+/// Tik om over te slaan.
 struct SplashView: View {
     let onFinish: () -> Void
 
-    private struct Particle: Identifiable {
-        let id: Int
-        let angle: Double
-        let distance: CGFloat
-        let size: CGFloat
-        let brightness: Double
-    }
-
-    private struct Strand: Identifiable {
-        let id: Int
-        let x: CGFloat
-        let width: CGFloat
-        let hue: Double
-        let brightness: Double
-        let delay: Double
-    }
-
-    @State private var particles: [Particle] = (0..<42).map { i in
-        Particle(id: i, angle: Double.random(in: 0..<(2 * .pi)), distance: CGFloat.random(in: 120...320),
-                 size: CGFloat.random(in: 2...5), brightness: Double.random(in: 0.7...1))
-    }
-    @State private var strands: [Strand] = (0..<44).map { i in
-        Strand(id: i, x: CGFloat.random(in: -1...1), width: CGFloat.random(in: 3...16),
-               hue: Double.random(in: 0.58...0.66), brightness: Double.random(in: 0.45...1),
-               delay: Double.random(in: 0...0.18))
-    }
-
-    @State private var beams = false
-    @State private var impact = false
-    @State private var flash = false
-    @State private var ring = false
-    @State private var burst = false
-    @State private var glow = false
+    @State private var pieceBar = false
+    @State private var pieceDiag = false
+    @State private var pieceBack = false
+    @State private var pieceFront = false
+    @State private var settled = false
+    @State private var bloom = false
     @State private var shine = false
-    @State private var letters = 0
-    @State private var tag = false
-    @State private var tunnel = false
-    @State private var zoom = false
+    @State private var wordIn = false
+    @State private var lineIn = false
+    @State private var exit = false
     @State private var fadeOut = false
     @State private var done = false
     @State private var sound: AVAudioPlayer?
+    @State private var haptics = IntroHaptics()
 
-    private let word = Array("KRONIX")
-    private let beamAngles: [Double] = [-28, 14, 152]
+    /// Rustige "ease-out quint"-curve: snel op gang, heel zacht tot stilstand.
+    private func smooth(_ duration: Double) -> Animation {
+        .timingCurve(0.22, 1, 0.36, 1, duration: duration)
+    }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            // Gloed achter het logo
-            RadialGradient(colors: [Theme.accent.opacity(glow ? 0.55 : 0), Theme.accent.opacity(glow ? 0.12 : 0), .clear],
-                           center: .center, startRadius: 4, endRadius: 420)
+            RadialGradient(colors: [Theme.accent.opacity(bloom ? 0.20 : 0), .clear],
+                           center: .center, startRadius: 0, endRadius: 380)
+                .scaleEffect(bloom ? 1.15 : 0.8)
                 .ignoresSafeArea()
-                .scaleEffect(zoom ? 2.2 : 1)
 
-            // Lichtstralen die naar het midden schieten
-            ForEach(0..<beamAngles.count, id: \.self) { i in
-                Capsule()
-                    .fill(LinearGradient(colors: [.clear, Theme.accent2, .white, Theme.accent2, .clear],
-                                         startPoint: .leading, endPoint: .trailing))
-                    .frame(width: 520, height: CGFloat(2 + i))
-                    .blur(radius: 0.6)
-                    .offset(x: beams ? 0 : (i % 2 == 0 ? -900 : 900))
-                    .rotationEffect(.degrees(beamAngles[i]))
-                    .opacity(impact ? 0 : (beams ? 1 : 0))
-                    .blendMode(.screen)
-            }
+            VStack(spacing: 34) {
+                ZStack {
+                    // Zachte gloed: vervaagde kopie van het logo
+                    KronixMonogram()
+                        .blur(radius: 26)
+                        .opacity(bloom ? 0.55 : 0)
+                        .scaleEffect(1.1)
 
-            // Blauwe linten voor de zoom
-            ZStack {
-                ForEach(strands) { s in
-                    Rectangle()
-                        .fill(LinearGradient(colors: [Color(hue: s.hue, saturation: 0.9, brightness: s.brightness),
-                                                      Color(hue: s.hue, saturation: 1, brightness: s.brightness * 0.35)],
-                                             startPoint: .top, endPoint: .bottom))
-                        .frame(width: s.width, height: 2000)
-                        .offset(x: s.x * (tunnel ? 700 : 30))
-                        .scaleEffect(x: tunnel ? 5 : 0.2, y: 1)
-                        .opacity(tunnel ? 0.95 : 0)
-                        .animation(.easeIn(duration: 0.55).delay(s.delay), value: tunnel)
+                    KronixLogoView(bar: pieceBar, diag: pieceDiag, xBack: pieceBack, xFront: pieceFront)
+                        .overlay {
+                            GeometryReader { geo in
+                                LinearGradient(colors: [.clear, .white.opacity(0.45), .clear],
+                                               startPoint: .leading, endPoint: .trailing)
+                                    .frame(width: geo.size.width * 0.35)
+                                    .rotationEffect(.degrees(18))
+                                    .offset(x: shine ? geo.size.width * 1.35 : -geo.size.width * 0.7)
+                            }
+                            .mask(KronixLogoView())
+                            .allowsHitTesting(false)
+                        }
                 }
-            }
-            .blendMode(.screen)
+                .frame(width: 136, height: 136)
+                .rotation3DEffect(.degrees(settled ? 0 : 32), axis: (x: 1, y: -0.35, z: 0), perspective: 0.55)
+                .scaleEffect(settled ? 1 : 0.86)
 
-            // Schokgolven
-            ForEach(0..<2, id: \.self) { i in
-                Circle()
-                    .stroke(i == 0 ? Theme.accent2 : Color.white, lineWidth: i == 0 ? 3 : 1.5)
-                    .frame(width: 160, height: 160)
-                    .scaleEffect(ring ? (i == 0 ? 4.2 : 3) : 0.4)
-                    .opacity(ring ? 0 : (impact ? 0.9 : 0))
-                    .animation(.easeOut(duration: i == 0 ? 1.0 : 0.75), value: ring)
-            }
-
-            // Vonken
-            ForEach(particles) { p in
-                Circle()
-                    .fill(Color(hue: 0.6, saturation: 0.5, brightness: p.brightness))
-                    .frame(width: p.size, height: p.size)
-                    .shadow(color: Theme.accent2, radius: 4)
-                    .offset(x: burst ? CGFloat(cos(p.angle)) * p.distance : 0,
-                            y: burst ? CGFloat(sin(p.angle)) * p.distance : 0)
-                    .opacity(burst ? 0 : (impact ? 1 : 0))
-                    .animation(.easeOut(duration: 1.3), value: burst)
-            }
-
-            // Logo + woordmerk
-            VStack(spacing: 28) {
-                KronixMonogram()
-                    .frame(width: 156, height: 156)
-                    .overlay {
-                        GeometryReader { geo in
-                            LinearGradient(colors: [.clear, .white.opacity(0.75), .clear],
-                                           startPoint: .leading, endPoint: .trailing)
-                                .frame(width: geo.size.width * 0.4)
-                                .rotationEffect(.degrees(22))
-                                .offset(x: shine ? geo.size.width * 1.4 : -geo.size.width * 0.9)
-                        }
-                        .mask(KronixMonogram())
-                        .allowsHitTesting(false)
-                    }
-                    .overlay {
-                        Color.white
-                            .mask(KronixMonogram())
-                            .opacity(flash ? 0.9 : 0)
-                    }
-                    .shadow(color: Theme.accent2.opacity(glow ? 0.9 : 0), radius: 34)
-                    .scaleEffect(impact ? 1 : 1.9)
-                    .blur(radius: impact ? 0 : 18)
-                    .opacity(impact ? 1 : 0)
-
-                HStack(spacing: 14) {
-                    HStack(spacing: letters >= word.count ? 3 : 16) {
-                        ForEach(Array(word.enumerated()), id: \.offset) { index, ch in
-                            Text(String(ch))
-                                .font(.system(size: 38, weight: .black))
-                                .fontWidth(.condensed)
-                                .foregroundStyle(Theme.gradient)
-                                .opacity(index < letters ? 1 : 0)
-                                .offset(y: index < letters ? 0 : 18)
-                                .blur(radius: index < letters ? 0 : 6)
-                        }
-                    }
-                    .shadow(color: Theme.accent.opacity(0.7), radius: 12)
-                    Text("IPTV")
-                        .font(.system(size: 15, weight: .heavy))
-                        .tracking(3)
+                VStack(spacing: 12) {
+                    Text("KRONIX")
+                        .font(.system(size: 26, weight: .heavy))
+                        .fontWidth(.expanded)
+                        .tracking(9)
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .overlay(Capsule().strokeBorder(Theme.accent2, lineWidth: 1.5))
-                        .opacity(tag ? 1 : 0)
-                        .scaleEffect(tag ? 1 : 0.6)
-                }
-                .animation(.spring(response: 0.45, dampingFraction: 0.7), value: letters)
-                .animation(.spring(response: 0.4, dampingFraction: 0.6), value: tag)
-            }
-            .scaleEffect(zoom ? 9 : 1)
-            .opacity(zoom ? 0 : 1)
+                        .opacity(wordIn ? 1 : 0)
+                        .blur(radius: wordIn ? 0 : 8)
+                        .offset(y: wordIn ? 0 : 10)
 
-            // Eindflits
-            Color.white
-                .ignoresSafeArea()
-                .opacity(fadeOut ? 0 : (zoom ? 0.18 : 0))
-                .allowsHitTesting(false)
+                    Capsule()
+                        .fill(LinearGradient(colors: [.clear, Theme.accent2, .clear], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: lineIn ? 150 : 0, height: 1.5)
+
+                    Text("IPTV")
+                        .font(.system(size: 12, weight: .semibold))
+                        .tracking(10)
+                        .foregroundStyle(.white.opacity(0.65))
+                        .opacity(lineIn ? 1 : 0)
+                }
+            }
+            .scaleEffect(exit ? 1.07 : 1)
+            .opacity(exit ? 0 : 1)
+            .blur(radius: exit ? 10 : 0)
         }
         .opacity(fadeOut ? 0 : 1)
         .contentShape(Rectangle())
-        .onTapGesture { finish(skipped: true) }
+        .onTapGesture {
+            Haptics.tap()
+            finish(skipped: true)
+        }
         .onAppear(perform: run)
     }
 
     private func run() {
         playSound()
-        withAnimation(.easeIn(duration: 0.8)) { beams = true }
-
-        after(0.85) {
-            UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-            withAnimation(.spring(response: 0.55, dampingFraction: 0.62)) { impact = true }
-            withAnimation(.easeOut(duration: 0.08)) { flash = true }
-            ring = true
-            burst = true
-            withAnimation(.easeOut(duration: 0.9)) { glow = true }
-        }
-        after(1.0) { withAnimation(.easeOut(duration: 0.35)) { flash = false } }
-        after(1.2) { withAnimation(.easeInOut(duration: 0.9)) { shine = true } }
-        for i in 1...word.count {
-            after(1.3 + Double(i) * 0.07) { letters = i }
-        }
-        after(1.85) {
-            tag = true
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        }
-        after(2.4) {
-            UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-            tunnel = true
-            withAnimation(.easeIn(duration: 0.6)) { zoom = true }
-        }
-        after(3.0) { finish(skipped: false) }
+        haptics.play()
+        withAnimation(smooth(1.6)) { settled = true }
+        after(0.12) { withAnimation(smooth(0.8)) { pieceBar = true } }
+        after(0.32) { withAnimation(smooth(0.8)) { pieceDiag = true } }
+        after(0.50) { withAnimation(smooth(0.8)) { pieceBack = true } }
+        after(0.66) { withAnimation(smooth(0.8)) { pieceFront = true } }
+        after(0.5) { withAnimation(.easeInOut(duration: 1.3)) { bloom = true } }
+        after(1.05) { withAnimation(.easeInOut(duration: 1.1)) { shine = true } }
+        after(1.15) { withAnimation(smooth(1.0)) { wordIn = true } }
+        after(1.4) { withAnimation(smooth(0.9)) { lineIn = true } }
+        after(2.45) { withAnimation(.easeIn(duration: 0.5)) { exit = true } }
+        after(2.9) { finish(skipped: false) }
     }
 
     private func finish(skipped: Bool) {
         guard !done else { return }
         done = true
-        if skipped { sound?.setVolume(0, fadeDuration: 0.3) }
+        if skipped {
+            sound?.setVolume(0, fadeDuration: 0.3)
+            haptics.stop()
+        }
         withAnimation(.easeOut(duration: 0.35)) { fadeOut = true }
         after(0.36) {
             sound?.stop()
@@ -274,7 +379,7 @@ struct SplashView: View {
         guard UserDefaults.standard.object(forKey: "introSound") as? Bool ?? true,
               let url = Bundle.main.url(forResource: "intro", withExtension: "m4a"),
               let player = try? AVAudioPlayer(contentsOf: url) else { return }
-        player.volume = 0.9
+        player.volume = 0.85
         player.prepareToPlay()
         player.play()
         sound = player
@@ -319,6 +424,7 @@ struct SubtitleStyleEditor: View {
                 HStack(spacing: 14) {
                     ForEach(SubtitleColor.allCases) { c in
                         Button {
+                            Haptics.selection()
                             withAnimation(.spring(response: 0.3)) { userData.subtitleColor = c }
                             onChange()
                         } label: {
@@ -370,6 +476,7 @@ struct SubtitleStyleEditor: View {
     private func sizeButton(_ icon: String, delta: Double) -> some View {
         Button {
             let next = min(200, max(50, userData.subtitleScale + delta))
+            if next == userData.subtitleScale { Haptics.warning() } else { Haptics.selection() }
             withAnimation(.spring(response: 0.3)) { userData.subtitleScale = next }
             onChange()
         } label: {

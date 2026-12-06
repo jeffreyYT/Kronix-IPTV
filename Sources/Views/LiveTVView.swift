@@ -49,7 +49,10 @@ struct LiveTVView: View {
                                     userData.toggleFavorite(channel.url)
                                 }
                                 .contentShape(Rectangle())
-                                .onTapGesture { playback.play(channel) }
+                                .onTapGesture {
+                                    Haptics.press()
+                                    playback.play(channel)
+                                }
                                 .listRowBackground(Color.clear)
                                 .listRowSeparatorTint(.white.opacity(0.08))
                                 .swipeActions(edge: .trailing) {

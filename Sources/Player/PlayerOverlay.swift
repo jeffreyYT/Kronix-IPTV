@@ -33,16 +33,19 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     func expand() {
+        Haptics.gentle()
         withAnimation(kronixSpring) { isExpanded = true }
         OrientationLock.set(.landscape)
     }
 
     func minimize() {
+        Haptics.gentle()
         withAnimation(kronixSpring) { isExpanded = false }
         OrientationLock.set(OrientationLock.appDefault)
     }
 
     func close() {
+        Haptics.tap()
         controller?.stop()
         withAnimation(.easeInOut(duration: 0.25)) {
             controller = nil
@@ -116,13 +119,18 @@ struct PlayerOverlay: View {
     }
 }
 
+enum PlayerSheet: String, Identifiable {
+    case tracks, options
+    var id: String { rawValue }
+}
+
 struct PlayerHost: View {
     @ObservedObject var vm: PlayerController
     let expanded: Bool
     @EnvironmentObject private var playback: PlaybackCoordinator
 
     @State private var showControls = true
-    @State private var showTracks = false
+    @State private var activeSheet: PlayerSheet?
     @State private var scrubbing = false
     @State private var scrubValue: Double = 0
     @State private var hideToken = 0
@@ -189,8 +197,11 @@ struct PlayerHost: View {
                 scheduleHide()
             }
         }
-        .sheet(isPresented: $showTracks) {
-            TrackSelectionSheet(vm: vm)
+        .sheet(item: $activeSheet, onDismiss: { scheduleHide() }) { sheet in
+            switch sheet {
+            case .tracks: TrackSelectionSheet(vm: vm)
+            case .options: PlaybackOptionsSheet(vm: vm)
+            }
         }
     }
 
@@ -261,7 +272,9 @@ struct PlayerHost: View {
                 .gesture(
                     DragGesture(minimumDistance: 15)
                         .onChanged { value in
+                            let wasPast = dragY > 120
                             if value.translation.height > 0 { dragY = value.translation.height }
+                            if (dragY > 120) != wasPast { Haptics.selection() }
                         }
                         .onEnded { value in
                             if value.translation.height > 120 {
@@ -374,41 +387,18 @@ struct PlayerHost: View {
                 .foregroundStyle(.white)
             }
 
-            Menu {
-                Section("Slaaptimer") {
-                    ForEach([15, 30, 45, 60, 90], id: \.self) { m in
-                        Button("\(m) minuten") { vm.setSleepTimer(minutes: m) }
-                    }
-                    if vm.entry.kind == .episode || vm.entry.kind == .movie {
-                        Button("Aan het einde") { vm.setSleepAtEpisodeEnd() }
-                    }
-                    if vm.sleepLabel != nil {
-                        Button("Uitzetten", role: .destructive) { vm.setSleepTimer(minutes: nil) }
-                    }
-                }
-                if !vm.isLive {
-                    Section("Snelheid") {
-                        ForEach([Float(0.75), 1, 1.25, 1.5, 2], id: \.self) { r in
-                            Button {
-                                vm.setRate(r)
-                            } label: {
-                                if vm.rate == r {
-                                    Label(rateLabel(r), systemImage: "checkmark")
-                                } else {
-                                    Text(rateLabel(r))
-                                }
-                            }
-                        }
-                    }
-                }
+            Button {
+                Haptics.tap()
+                hideToken += 1
+                activeSheet = .options
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: vm.sleepLabel != nil ? "moon.zzz.fill" : "ellipsis")
-                        .font(.system(size: 17, weight: .semibold))
+                    Image(systemName: vm.sleepLabel != nil ? "moon.zzz.fill" : "slider.horizontal.3")
+                        .font(.system(size: 16, weight: .semibold))
                     if let label = vm.sleepLabel {
                         Text(label).font(.caption.weight(.semibold))
                     } else if vm.rate != 1 {
-                        Text(rateLabel(vm.rate)).font(.caption.weight(.semibold))
+                        Text(PlaybackOptionsSheet.rateLabel(vm.rate)).font(.caption.weight(.semibold))
                     }
                 }
                 .foregroundStyle(.white)
@@ -416,6 +406,7 @@ struct PlayerHost: View {
                 .padding(.horizontal, (vm.sleepLabel != nil || vm.rate != 1) ? 10 : 0)
                 .background(.ultraThinMaterial, in: Capsule())
             }
+            .buttonStyle(PressableStyle())
 
             if vm.supportsPiP {
                 roundButton(vm.isPiPActive ? "pip.exit" : "pip.enter") {
@@ -428,7 +419,8 @@ struct PlayerHost: View {
                 scheduleHide()
             }
             roundButton("captions.bubble.fill") {
-                showTracks = true
+                Haptics.tap()
+                activeSheet = .tracks
                 hideToken += 1
             }
             roundButton("xmark") { playback.close() }
@@ -485,11 +477,13 @@ struct PlayerHost: View {
                     in: 0...1,
                     onEditingChanged: { editing in
                         if editing {
+                            Haptics.selection()
                             scrubValue = vm.position
                             scrubbing = true
                             hideToken += 1
                         } else {
                             vm.seek(to: scrubValue)
+                            Haptics.tap()
                             scrubbing = false
                             scheduleHide()
                         }
@@ -602,6 +596,7 @@ struct PlayerHost: View {
     // MARK: - Helpers
 
     private func toggleControls() {
+        Haptics.tap()
         withAnimation(.easeInOut(duration: 0.2)) { showControls.toggle() }
         if showControls { scheduleHide() }
     }
@@ -610,13 +605,9 @@ struct PlayerHost: View {
         hideToken += 1
         let token = hideToken
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
-            guard token == hideToken, vm.isPlaying, !scrubbing, !showTracks else { return }
+            guard token == hideToken, vm.isPlaying, !scrubbing, activeSheet == nil else { return }
             withAnimation(.easeInOut(duration: 0.3)) { showControls = false }
         }
-    }
-
-    private func rateLabel(_ r: Float) -> String {
-        r == 1 ? "Normaal" : String(format: "%gx", r).replacingOccurrences(of: ".", with: ",")
     }
 
     private func format(ms: Int) -> String {
@@ -661,11 +652,13 @@ struct TrackSelectionSheet: View {
                 if let season = vm.currentSeason {
                     Section {
                         Button {
+                            Haptics.success()
                             withAnimation { savedText = vm.rememberForSeason(allSeasons: false) }
                         } label: {
                             Label("Onthoud voor \(Series.seasonTitle(season).lowercased())", systemImage: "pin.fill")
                         }
                         Button {
+                            Haptics.success()
                             withAnimation { savedText = vm.rememberForSeason(allSeasons: true) }
                         } label: {
                             Label("Onthoud voor alle seizoenen", systemImage: "square.stack.3d.up.fill")
@@ -705,5 +698,83 @@ struct TrackSelectionSheet: View {
             }
         }
         .animation(.spring(response: 0.3), value: selected)
+    }
+}
+
+/// Afspeelopties: slaaptimer en snelheid in een stabiel paneel.
+struct PlaybackOptionsSheet: View {
+    @ObservedObject var vm: PlayerController
+    @Environment(\.dismiss) private var dismiss
+
+    static func rateLabel(_ r: Float) -> String {
+        r == 1 ? "Normaal" : String(format: "%gx", r).replacingOccurrences(of: ".", with: ",")
+    }
+
+    private let rates: [Float] = [0.75, 1, 1.25, 1.5, 2]
+    private let minutes = [15, 30, 45, 60, 90]
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(minutes, id: \.self) { m in
+                        row("\(m) minuten", selected: false) {
+                            vm.setSleepTimer(minutes: m)
+                            dismiss()
+                        }
+                    }
+                    if !vm.isLive {
+                        row("Aan het einde van deze \(vm.entry.kind == .episode ? "aflevering" : "film")",
+                            selected: vm.sleepAtEpisodeEnd) {
+                            vm.setSleepAtEpisodeEnd()
+                            dismiss()
+                        }
+                    }
+                    if vm.sleepLabel != nil {
+                        Button(role: .destructive) {
+                            vm.setSleepTimer(minutes: nil)
+                        } label: {
+                            Label("Slaaptimer uitzetten", systemImage: "moon.zzz")
+                        }
+                    }
+                } header: {
+                    Text("Slaaptimer")
+                } footer: {
+                    if let label = vm.sleepLabel { Text("Actief: \(label)") }
+                }
+
+                if !vm.isLive {
+                    Section("Afspeelsnelheid") {
+                        Picker("Snelheid", selection: Binding(get: { vm.rate }, set: { vm.setRate($0) })) {
+                            ForEach(rates, id: \.self) { r in
+                                Text(Self.rateLabel(r)).tag(r)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                }
+            }
+            .navigationTitle("Afspeelopties")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Klaar") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .preferredColorScheme(.dark)
+    }
+
+    private func row(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title).foregroundStyle(.primary)
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark").foregroundStyle(Theme.accent).fontWeight(.bold)
+                }
+            }
+        }
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// Alles wat per profiel verschilt: favorieten, kijkvoortgang, taalvoorkeuren en afspeelinstellingen.
 final class UserDataStore: ObservableObject {
@@ -92,7 +93,13 @@ final class UserDataStore: ObservableObject {
     func isFavorite(_ url: String) -> Bool { favorites.contains(url) }
 
     func toggleFavorite(_ url: String) {
-        if favorites.contains(url) { favorites.remove(url) } else { favorites.insert(url) }
+        if favorites.contains(url) {
+            favorites.remove(url)
+            Haptics.tap()
+        } else {
+            favorites.insert(url)
+            Haptics.success()
+        }
         defaults.set(Array(favorites), forKey: key(Keys.favorites))
     }
 
@@ -106,6 +113,7 @@ final class UserDataStore: ObservableObject {
     }
 
     func markWatched(_ url: String, watched: Bool) {
+        Haptics.selection()
         if watched {
             let duration = max(progress[url]?.durationMs ?? 1, 1)
             progress[url] = WatchProgress(timeMs: duration, durationMs: duration, updated: Date())
