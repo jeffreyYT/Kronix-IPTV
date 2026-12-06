@@ -39,6 +39,8 @@ struct MoviesView: View {
             Group {
                 if library.activePlaylist == nil {
                     NoPlaylistView()
+                } else if library.library.movies.isEmpty && library.isProcessing {
+                    LibraryLoadingView()
                 } else if library.library.movies.isEmpty {
                     EmptyStateView(icon: "film", title: "Geen films", message: "Deze playlist bevat geen films.")
                 } else {

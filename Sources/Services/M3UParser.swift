@@ -1,7 +1,6 @@
 import Foundation
 
 enum M3UParser {
-    private static let attrRegex = try! NSRegularExpression(pattern: #"([A-Za-z0-9_\-]+)\s*=\s*"([^"]*)""#)
     private static let episodeRegex = try! NSRegularExpression(
         pattern: #"^(.*?)[\s\.\-_|:\[\(]*\b[Ss](\d{1,3})[\s\.\-_]*[Ee](\d{1,4})\b(.*)$"#)
     private static let altEpisodeRegex = try! NSRegularExpression(
@@ -25,62 +24,122 @@ enum M3UParser {
         String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
     }
 
-    static func parse(_ text: String) -> [MediaEntry] {
-        var result: [MediaEntry] = []
-        var info: String?
-        var extGroup: String?
-
-        text.enumerateLines { raw, _ in
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            guard !line.isEmpty else { return }
-            if line.hasPrefix("#EXTINF") {
-                info = line
-                return
-            }
-            if line.hasPrefix("#EXTGRP:") {
-                extGroup = String(line.dropFirst(8)).trimmingCharacters(in: .whitespaces)
-                return
-            }
-            if line.hasPrefix("#") { return }
-            guard let inf = info else { return }
-            info = nil
-            result.append(M3UParser.makeEntry(info: inf, url: line, extGroup: extGroup))
-            extGroup = nil
-        }
-        return result
+    private struct RawItem {
+        let info: String
+        let url: String
+        let extGroup: String?
     }
 
-    private static func makeEntry(info: String, url: String, extGroup: String?) -> MediaEntry {
+    private static let extinf = Array("#EXTINF".utf8)
+    private static let extgrp = Array("#EXTGRP:".utf8)
+
+    /// Snel inlezen: eerst regels splitsen op byte-niveau, daarna parallel verwerken op alle kernen.
+    static func parse(_ data: Data) -> [MediaEntry] {
+        let bytes = [UInt8](data)
+        let n = bytes.count
+        var items: [RawItem] = []
+        items.reserveCapacity(n / 200)
+        var info: String?
+        var extGroup: String?
+        var lineStart = 0
+        var i = 0
+
+        func hasPrefix(_ p: [UInt8], _ s: Int, _ e: Int) -> Bool {
+            guard e - s >= p.count else { return false }
+            for k in 0..<p.count where bytes[s + k] != p[k] { return false }
+            return true
+        }
+
+        while i <= n {
+            if i == n || bytes[i] == 10 {
+                var s = lineStart
+                var e = i
+                while s < e && (bytes[s] == 32 || bytes[s] == 9 || bytes[s] == 13 || bytes[s] == 0xEF || bytes[s] == 0xBB || bytes[s] == 0xBF) { s += 1 }
+                while e > s && (bytes[e - 1] == 32 || bytes[e - 1] == 9 || bytes[e - 1] == 13) { e -= 1 }
+                if e > s {
+                    if bytes[s] == 35 { // '#'
+                        if hasPrefix(extinf, s, e) {
+                            info = String(decoding: bytes[s..<e], as: UTF8.self)
+                        } else if hasPrefix(extgrp, s, e) {
+                            extGroup = String(decoding: bytes[(s + extgrp.count)..<e], as: UTF8.self)
+                                .trimmingCharacters(in: .whitespaces)
+                        }
+                    } else if let inf = info {
+                        items.append(RawItem(info: inf, url: String(decoding: bytes[s..<e], as: UTF8.self), extGroup: extGroup))
+                        info = nil
+                        extGroup = nil
+                    }
+                }
+                lineStart = i + 1
+            }
+            i += 1
+        }
+
+        let all = items
+        let count = all.count
+        guard count > 0 else { return [] }
+        let chunks = max(1, min(ProcessInfo.processInfo.activeProcessorCount * 3, count / 1500 + 1))
+        let size = (count + chunks - 1) / chunks
+        var results = [[MediaEntry]](repeating: [], count: chunks)
+        results.withUnsafeMutableBufferPointer { buffer in
+            DispatchQueue.concurrentPerform(iterations: chunks) { c in
+                let lo = c * size
+                let hi = min(count, lo + size)
+                guard lo < hi else { return }
+                var local: [MediaEntry] = []
+                local.reserveCapacity(hi - lo)
+                var groupCache: [String: String] = [:]
+                for k in lo..<hi {
+                    let item = all[k]
+                    local.append(M3UParser.makeEntry(info: item.info, url: item.url, extGroup: item.extGroup, groupCache: &groupCache))
+                }
+                buffer[c] = local
+            }
+        }
+        return results.flatMap { $0 }
+    }
+
+    private static func makeEntry(info: String, url: String, extGroup: String?, groupCache: inout [String: String]) -> MediaEntry {
         let (attrPart, rawTitle) = splitInfo(info)
         let attrs = attributes(in: attrPart)
         let rawName = rawTitle.isEmpty ? (attrs["tvg-name"] ?? "Onbekend") : rawTitle
         let tagless = DisplayName.stripTags(rawName)
-        let title = DisplayName.clean(tagless)
+        let title = DisplayName.prettify(tagless)
 
-        var group = attrs["group-title"] ?? ""
-        if group.isEmpty { group = extGroup ?? "" }
-        group = group.isEmpty ? "Overig" : DisplayName.cleanGroup(group)
+        var rawGroup = attrs["group-title"] ?? ""
+        if rawGroup.isEmpty { rawGroup = extGroup ?? "" }
+        let group: String
+        if rawGroup.isEmpty {
+            group = "Overig"
+        } else if let cached = groupCache[rawGroup] {
+            group = cached
+        } else {
+            let cleaned = DisplayName.cleanGroup(rawGroup)
+            groupCache[rawGroup] = cleaned
+            group = cleaned
+        }
 
         var logo = attrs["tvg-logo"]
         if logo?.isEmpty == true { logo = nil }
 
         let lowerURL = url.lowercased()
         let ext = pathExtension(of: lowerURL)
-        let ep = parseEpisode(tagless)
+        let isVod = vodExtensions.contains(ext)
 
         let kind: ContentKind
+        var ep: EpisodeInfo?
         if lowerURL.contains("/series/") {
             kind = .episode
+            ep = parseEpisode(tagless)
         } else if lowerURL.contains("/movie/") || lowerURL.contains("/movies/") {
             kind = .movie
-        } else if lowerURL.contains("/live/") {
+        } else if lowerURL.contains("/live/") || !isVod {
             kind = .live
-        } else if ep != nil && vodExtensions.contains(ext) {
+        } else if let found = parseEpisode(tagless) {
             kind = .episode
-        } else if vodExtensions.contains(ext) {
-            kind = .movie
+            ep = found
         } else {
-            kind = .live
+            kind = .movie
         }
 
         guard kind == .episode else {
@@ -145,11 +204,19 @@ enum M3UParser {
         return (s, "")
     }
 
+    /// Leest key="waarde"-paren zonder reguliere expressies (veel sneller bij grote lijsten).
     private static func attributes(in s: String) -> [String: String] {
         var dict: [String: String] = [:]
-        let ns = s as NSString
-        for m in attrRegex.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
-            dict[ns.substring(with: m.range(at: 1)).lowercased()] = ns.substring(with: m.range(at: 2))
+        var rest = Substring(s)
+        while let eq = rest.range(of: "=\"") {
+            let before = rest[..<eq.lowerBound]
+            let keyStart = before.lastIndex(where: { $0 == " " || $0 == "\t" || $0 == ":" || $0 == "," })
+                .map { before.index(after: $0) } ?? before.startIndex
+            let key = before[keyStart...].trimmingCharacters(in: .whitespaces).lowercased()
+            let valueStart = eq.upperBound
+            guard let close = rest[valueStart...].firstIndex(of: "\"") else { break }
+            if !key.isEmpty { dict[key] = String(rest[valueStart..<close]) }
+            rest = rest[rest.index(after: close)...]
         }
         return dict
     }
@@ -175,16 +242,29 @@ enum DisplayName {
         pattern: "\\s*[\\[\\(|]\\s*(?:\(suffixTags))\\s*[\\]\\)|]?\\s*$")
 
     /// Alleen tags weghalen (gebruikt vóór het herkennen van seizoen/aflevering).
+    private static let separatorChars: Set<Character> = ["|", ":", "-", "]", ")", "•", "»"]
+    private static let bracketChars: Set<Character> = ["[", "(", "|"]
+
     static func stripTags(_ raw: String) -> String {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        text = strip(prefixRegex, from: text)
-        text = strip(suffixRegex, from: text)
+        // Snelle voorcontrole: alleen de (dure) regex draaien als er een scheidingsteken in de buurt staat.
+        if text.prefix(12).contains(where: { separatorChars.contains($0) }) {
+            text = strip(prefixRegex, from: text)
+        }
+        if text.suffix(10).contains(where: { bracketChars.contains($0) }) {
+            text = strip(suffixRegex, from: text)
+        }
         text = text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-|:•»")))
         return text.isEmpty ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : text
     }
 
     static func clean(_ raw: String) -> String {
         prettifyCaps(stripTags(raw))
+    }
+
+    /// Alleen hoofdletters netjes maken (voor tekst waar de tags al af zijn).
+    static func prettify(_ text: String) -> String {
+        prettifyCaps(text)
     }
 
     static func cleanGroup(_ raw: String) -> String {

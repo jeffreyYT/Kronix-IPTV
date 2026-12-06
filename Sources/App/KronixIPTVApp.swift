@@ -120,6 +120,17 @@ struct RootView: View {
                     .zIndex(10)
             }
 
+            if library.isProcessing && !library.library.isEmpty && !showSplash {
+                VStack {
+                    ProcessingBanner()
+                        .padding(.top, 6)
+                    Spacer()
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .allowsHitTesting(false)
+                .zIndex(9)
+            }
+
             if library.isLoading && !showSplash {
                 LoadingOverlay(message: library.loadingMessage)
                     .transition(.opacity)
@@ -132,6 +143,7 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.25), value: library.isLoading)
+        .animation(.easeInOut(duration: 0.3), value: library.isProcessing)
         .sheet(isPresented: $profiles.showSettings) { SettingsView() }
         .alert("Er ging iets mis",
                isPresented: Binding(get: { library.errorMessage != nil },

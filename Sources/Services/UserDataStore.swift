@@ -170,7 +170,7 @@ final class ProfileStore: ObservableObject {
     private let defaults = UserDefaults.standard
 
     static let palette: [(Double, Double, Double, Double, Double, Double)] = [
-        (0.45, 0.36, 1.0, 0.0, 0.78, 1.0),
+        (0.0, 0.32, 1.0, 0.25, 0.62, 1.0),
         (1.0, 0.27, 0.36, 1.0, 0.62, 0.2),
         (0.1, 0.8, 0.55, 0.0, 0.6, 0.9),
         (0.95, 0.3, 0.75, 0.55, 0.3, 1.0),

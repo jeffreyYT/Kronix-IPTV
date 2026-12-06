@@ -48,6 +48,8 @@ struct SeriesListView: View {
             Group {
                 if library.activePlaylist == nil {
                     NoPlaylistView()
+                } else if library.library.series.isEmpty && library.isProcessing {
+                    LibraryLoadingView()
                 } else if library.library.series.isEmpty {
                     EmptyStateView(icon: "play.tv", title: "Geen series", message: "Deze playlist bevat geen series.")
                 } else {

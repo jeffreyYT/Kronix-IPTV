@@ -83,6 +83,8 @@ struct HomeView: View {
             Group {
                 if library.activePlaylist == nil {
                     NoPlaylistView()
+                } else if library.library.isEmpty && library.isProcessing {
+                    LibraryLoadingView()
                 } else if library.library.isEmpty {
                     EmptyStateView(icon: "sparkles.tv", title: "Nog niets te zien",
                                    message: "Je playlist wordt geladen of bevat geen films en series.")

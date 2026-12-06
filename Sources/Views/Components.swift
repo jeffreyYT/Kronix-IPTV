@@ -6,8 +6,9 @@ import UniformTypeIdentifiers
 let kronixSpring = Animation.spring(response: 0.45, dampingFraction: 0.86)
 
 enum Theme {
-    static let accent = Color(red: 0.45, green: 0.36, blue: 1.0)
-    static let accent2 = Color(red: 0.0, green: 0.78, blue: 1.0)
+    // Kleuren uit het Kronix-logo
+    static let accent = Color(red: 0.0, green: 0.32, blue: 1.0)
+    static let accent2 = Color(red: 0.25, green: 0.62, blue: 1.0)
     static let background = Color(red: 0.05, green: 0.05, blue: 0.08)
     static let card = Color(red: 0.12, green: 0.12, blue: 0.17)
 
@@ -292,6 +293,45 @@ struct EmptyStateView: View {
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Rustige laadweergave in plaats van een lege pagina terwijl de playlist wordt ingelezen.
+struct LibraryLoadingView: View {
+    @State private var pulse = false
+
+    var body: some View {
+        VStack(spacing: 18) {
+            KronixMonogram()
+                .frame(width: 70, height: 70)
+                .scaleEffect(pulse ? 1.06 : 0.94)
+                .opacity(pulse ? 1 : 0.7)
+            Text("Playlist laden…")
+                .font(.headline)
+            Text("Dit gebeurt alleen de eerste keer; daarna start de app direct.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulse = true }
+        }
+    }
+}
+
+/// Klein, niet-blokkerend label bovenin tijdens bijwerken op de achtergrond.
+struct ProcessingBanner: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small).tint(.white)
+            Text("Playlist bijwerken…").font(.caption.weight(.semibold))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: Capsule())
+        .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
     }
 }
 

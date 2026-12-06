@@ -6,69 +6,13 @@ enum Haptics {
     static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
 }
 
-/// De Kronix-"K" als losse lint-delen, zodat hij geanimeerd kan worden.
-private struct KPiece: Shape {
-    let points: [CGPoint]
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.addLines(points.map { CGPoint(x: rect.minX + $0.x * rect.width, y: rect.minY + $0.y * rect.height) })
-        path.closeSubpath()
-        return path
-    }
-}
-
-private enum KGeometry {
-    private static func n(_ list: [(CGFloat, CGFloat)]) -> [CGPoint] {
-        list.map { CGPoint(x: $0.0 / 1024, y: $0.1 / 1024) }
-    }
-    static let stem = n([(286, 180), (446, 180), (446, 844), (286, 844)])
-    static let arm = n([(446, 575), (660, 180), (830, 180), (560, 640)])
-    static let leg = n([(446, 455), (566, 385), (840, 844), (668, 844)])
-}
-
+/// Het officiële Kronix-logo (uit de asset catalog).
 struct KronixMonogram: View {
-    var stem = true
-    var arm = true
-    var leg = true
-
-    private var bright: LinearGradient {
-        LinearGradient(colors: [Color(red: 0.55, green: 0.4, blue: 1.0), Color(red: 0.0, green: 0.82, blue: 1.0)],
-                       startPoint: .top, endPoint: .bottom)
-    }
-
-    private var dark: LinearGradient {
-        LinearGradient(colors: [Color(red: 0.27, green: 0.18, blue: 0.63), Color(red: 0.0, green: 0.37, blue: 0.59)],
-                       startPoint: .top, endPoint: .bottom)
-    }
-
     var body: some View {
-        GeometryReader { geo in
-            let s = geo.size.width
-            ZStack {
-                KPiece(points: KGeometry.arm)
-                    .fill(dark)
-                    .opacity(arm ? 1 : 0)
-                    .offset(x: arm ? 0 : s * 0.25, y: arm ? 0 : -s * 0.25)
-
-                KPiece(points: KGeometry.stem)
-                    .fill(bright)
-                    .scaleEffect(x: 1, y: stem ? 1 : 0.001, anchor: .bottom)
-
-                KPiece(points: KGeometry.leg)
-                    .fill(Color.black.opacity(0.55))
-                    .blur(radius: s * 0.02)
-                    .offset(x: s * 0.014, y: -s * 0.004)
-                    .opacity(leg ? 1 : 0)
-
-                KPiece(points: KGeometry.leg)
-                    .fill(bright)
-                    .opacity(leg ? 1 : 0)
-                    .offset(x: leg ? 0 : s * 0.25, y: leg ? 0 : s * 0.25)
-            }
-            .shadow(color: Theme.accent.opacity(0.45), radius: s * 0.06)
-        }
-        .aspectRatio(1, contentMode: .fit)
+        Image("KronixLogo")
+            .resizable()
+            .interpolation(.high)
+            .aspectRatio(contentMode: .fit)
     }
 }
 
@@ -108,27 +52,44 @@ struct KronixToolbarLogo: View {
     }
 }
 
-/// Intro bij het opstarten: de K bouwt zich op, het woordmerk verschijnt en alles zoomt de app in.
+/// Intro bij het opstarten: het logo komt binnen met een lichtglans, daarna het woordmerk,
+/// en alles zoomt de app in.
 struct SplashView: View {
     let onFinish: () -> Void
 
-    @State private var stem = false
-    @State private var arm = false
-    @State private var leg = false
-    @State private var word = false
+    @State private var logoIn = false
+    @State private var shine = false
     @State private var glow = false
+    @State private var word = false
     @State private var zoom = false
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            RadialGradient(colors: [Theme.accent.opacity(glow ? 0.35 : 0), .clear],
+            RadialGradient(colors: [Theme.accent.opacity(glow ? 0.45 : 0), .clear],
                            center: .center, startRadius: 5, endRadius: 380)
                 .ignoresSafeArea()
 
-            VStack(spacing: 24) {
-                KronixMonogram(stem: stem, arm: arm, leg: leg)
+            VStack(spacing: 26) {
+                KronixMonogram()
                     .frame(width: 150, height: 150)
+                    .overlay {
+                        // Lichtglans die over het logo schuift
+                        GeometryReader { geo in
+                            LinearGradient(colors: [.clear, .white.opacity(0.55), .clear],
+                                           startPoint: .leading, endPoint: .trailing)
+                                .frame(width: geo.size.width * 0.45)
+                                .rotationEffect(.degrees(20))
+                                .offset(x: shine ? geo.size.width * 1.3 : -geo.size.width * 0.8)
+                        }
+                        .mask(KronixMonogram())
+                        .allowsHitTesting(false)
+                    }
+                    .shadow(color: Theme.accent.opacity(glow ? 0.8 : 0), radius: 30)
+                    .scaleEffect(logoIn ? 1 : 0.55)
+                    .opacity(logoIn ? 1 : 0)
+                    .blur(radius: logoIn ? 0 : 12)
+
                 KronixWordmark(size: 34)
                     .opacity(word ? 1 : 0)
                     .offset(y: word ? 0 : 14)
@@ -142,11 +103,10 @@ struct SplashView: View {
 
     private func run() {
         let steps: [(Double, () -> Void)] = [
-            (0.10, { withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) { stem = true } }),
-            (0.35, { withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) { arm = true } }),
-            (0.55, { withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) { leg = true } }),
-            (0.70, { withAnimation(.easeOut(duration: 0.6)) { glow = true } }),
-            (0.85, { withAnimation(.easeOut(duration: 0.45)) { word = true } }),
+            (0.05, { withAnimation(.spring(response: 0.6, dampingFraction: 0.7)) { logoIn = true } }),
+            (0.45, { withAnimation(.easeInOut(duration: 0.7)) { shine = true } }),
+            (0.55, { withAnimation(.easeOut(duration: 0.6)) { glow = true } }),
+            (0.80, { withAnimation(.easeOut(duration: 0.45)) { word = true } }),
             (1.75, { withAnimation(.easeIn(duration: 0.45)) { zoom = true } }),
             (2.20, { onFinish() })
         ]

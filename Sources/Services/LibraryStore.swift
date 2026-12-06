@@ -5,6 +5,9 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var activePlaylistID: UUID?
     @Published private(set) var library = Library()
     @Published private(set) var isLoading = false
+    /// Playlist wordt op de achtergrond verwerkt; de app blijft gewoon bruikbaar.
+    @Published private(set) var isProcessing = false
+    private var processingID: UUID?
     @Published private(set) var loadingMessage = ""
     @Published var errorMessage: String?
 
@@ -64,24 +67,24 @@ final class LibraryStore: ObservableObject {
             if p.sourceURL != nil { refresh(p) }
             return
         }
-        isLoading = library.isEmpty
-        loadingMessage = "Playlist verwerken…"
+        guard processingID != p.id else { return }
+        processingID = p.id
+        isProcessing = true
         let hide = hideAdult
         let cache = cacheURL(for: p)
         DispatchQueue.global(qos: .userInitiated).async {
-            let entries: [MediaEntry]
-            if let cached = Self.readCache(cache, source: url) {
-                entries = cached
-            } else {
-                entries = Self.parseFile(url)
-                Self.writeCache(entries, to: cache)
-            }
+            let cached = Self.readCache(cache, source: url)
+            let entries = cached ?? Self.parseFile(url)
             let lib = Self.build(entries, hideAdult: hide)
             DispatchQueue.main.async {
                 self.allEntries = entries
                 self.library = lib
-                self.isLoading = false
+                self.isProcessing = false
+                self.processingID = nil
                 self.refreshIfStale(p)
+            }
+            if cached == nil {
+                DispatchQueue.global(qos: .utility).async { Self.writeCache(entries, to: cache) }
             }
         }
     }
@@ -104,13 +107,13 @@ final class LibraryStore: ObservableObject {
 
     private static func parseFile(_ url: URL) -> [MediaEntry] {
         guard let data = try? Data(contentsOf: url) else { return [] }
-        return M3UParser.parse(M3UParser.decode(data))
+        return M3UParser.parse(data)
     }
 
     // MARK: - Snelle cache
 
     /// Verhoog dit als de parser verandert, zodat oude caches opnieuw worden opgebouwd.
-    private static let cacheVersion = "KXC3"
+    private static let cacheVersion = "KXC4"
     private static let fieldSep: Character = "\u{1F}"
     private static let recordSep: Character = "\u{1E}"
 
@@ -124,22 +127,39 @@ final class LibraryStore: ObservableObject {
         guard let cacheDate = (try? fm.attributesOfItem(atPath: cache.path))?[.modificationDate] as? Date,
               let sourceDate = (try? fm.attributesOfItem(atPath: source.path))?[.modificationDate] as? Date,
               cacheDate >= sourceDate,
-              let data = try? Data(contentsOf: cache) else { return nil }
-        let text = String(decoding: data, as: UTF8.self)
-        var records = text.split(separator: recordSep, omittingEmptySubsequences: false)
-        guard records.first.map({ String($0) }) == cacheVersion else { return nil }
+              let data = try? Data(contentsOf: cache, options: .mappedIfSafe) else { return nil }
+        let bytes = [UInt8](data)
+        let rs: UInt8 = 0x1E
+        let fs: UInt8 = 0x1F
+        var records = bytes.split(separator: rs, omittingEmptySubsequences: true)
+        guard let header = records.first, String(decoding: header, as: UTF8.self) == cacheVersion else { return nil }
         records.removeFirst()
-        var result: [MediaEntry] = []
-        result.reserveCapacity(records.count)
-        for record in records where !record.isEmpty {
-            let f = record.split(separator: fieldSep, omittingEmptySubsequences: false).map { String($0) }
-            guard f.count == 10, let kind = ContentKind(rawValue: f[0]) else { continue }
-            func opt(_ v: String) -> String? { v.isEmpty ? nil : v }
-            result.append(MediaEntry(name: f[1], url: f[2], logo: opt(f[3]), group: f[4], kind: kind,
-                                     seriesName: opt(f[5]), seriesKey: opt(f[6]),
-                                     season: Int(f[7]), episode: Int(f[8]), episodeTitle: opt(f[9])))
+        let recs = records
+
+        let count = recs.count
+        let chunks = max(1, min(ProcessInfo.processInfo.activeProcessorCount * 2, count / 4000 + 1))
+        let size = (count + chunks - 1) / chunks
+        var parts = [[MediaEntry]](repeating: [], count: chunks)
+        parts.withUnsafeMutableBufferPointer { buffer in
+            DispatchQueue.concurrentPerform(iterations: chunks) { c in
+                let lo = c * size
+                let hi = min(count, lo + size)
+                guard lo < hi else { return }
+                var local: [MediaEntry] = []
+                local.reserveCapacity(hi - lo)
+                for r in lo..<hi {
+                    let f = recs[r].split(separator: fs, omittingEmptySubsequences: false)
+                        .map { String(decoding: $0, as: UTF8.self) }
+                    guard f.count == 10, let kind = ContentKind(rawValue: f[0]) else { continue }
+                    local.append(MediaEntry(name: f[1], url: f[2], logo: f[3].isEmpty ? nil : f[3], group: f[4], kind: kind,
+                                            seriesName: f[5].isEmpty ? nil : f[5], seriesKey: f[6].isEmpty ? nil : f[6],
+                                            season: Int(f[7]), episode: Int(f[8]),
+                                            episodeTitle: f[9].isEmpty ? nil : f[9]))
+                }
+                buffer[c] = local
+            }
         }
-        return result
+        return parts.flatMap { $0 }
     }
 
     private static func writeCache(_ entries: [MediaEntry], to cache: URL) {

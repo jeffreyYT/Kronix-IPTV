@@ -28,6 +28,8 @@ struct LiveTVView: View {
             Group {
                 if library.activePlaylist == nil {
                     NoPlaylistView()
+                } else if library.library.live.isEmpty && library.isProcessing {
+                    LibraryLoadingView()
                 } else if library.library.live.isEmpty {
                     EmptyStateView(icon: "dot.radiowaves.left.and.right", title: "Geen live-zenders",
                                    message: "Deze playlist bevat geen live TV.")
