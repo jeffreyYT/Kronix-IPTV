@@ -1,0 +1,652 @@
+import SwiftUI
+import UIKit
+
+/// Beheert de ene speler in de app: volledig scherm of geminimaliseerd onderin.
+@MainActor
+final class PlaybackCoordinator: ObservableObject {
+    @Published private(set) var controller: PlayerController?
+    @Published private(set) var isExpanded = false
+
+    private var library: LibraryStore?
+    private var userData: UserDataStore?
+    private var downloads: DownloadManager?
+
+    func configure(library: LibraryStore, userData: UserDataStore, downloads: DownloadManager) {
+        self.library = library
+        self.userData = userData
+        self.downloads = downloads
+    }
+
+    func play(_ entry: MediaEntry) {
+        if let c = controller {
+            c.load(entry)
+        } else {
+            guard let library, let userData, let downloads else { return }
+            let c = PlayerController(entry: entry, library: library, userData: userData, downloads: downloads)
+            c.onRestoreFromPiP = { [weak self] in
+                Task { @MainActor in self?.expand() }
+            }
+            controller = c
+            c.start()
+        }
+        expand()
+    }
+
+    func expand() {
+        withAnimation(kronixSpring) { isExpanded = true }
+        OrientationLock.set(.landscape)
+    }
+
+    func minimize() {
+        withAnimation(kronixSpring) { isExpanded = false }
+        OrientationLock.set(OrientationLock.appDefault)
+    }
+
+    func close() {
+        controller?.stop()
+        withAnimation(.easeInOut(duration: 0.25)) {
+            controller = nil
+            isExpanded = false
+        }
+        OrientationLock.set(OrientationLock.appDefault)
+    }
+}
+
+enum OrientationLock {
+    static var current: UIInterfaceOrientationMask = .portrait
+
+    static func set(_ mask: UIInterfaceOrientationMask) {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let target: UIInterfaceOrientationMask = isPad ? .all : mask
+        current = target
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { _ in }
+            for window in windowScene.windows {
+                window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            }
+        }
+    }
+
+    static var appDefault: UIInterfaceOrientationMask {
+        UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
+    }
+
+    static var safeInsets: UIEdgeInsets {
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.windows.first { $0.isKeyWindow } }
+            .first
+        return window?.safeAreaInsets ?? .zero
+    }
+}
+
+struct VideoSurface: UIViewRepresentable {
+    let engine: PlaybackEngine
+
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView()
+        container.backgroundColor = .black
+        container.clipsToBounds = true
+        attach(engine.view, to: container)
+        return container
+    }
+
+    func updateUIView(_ container: UIView, context: Context) {
+        if engine.view.superview !== container {
+            container.subviews.forEach { $0.removeFromSuperview() }
+            attach(engine.view, to: container)
+        }
+    }
+
+    private func attach(_ view: UIView, to container: UIView) {
+        view.frame = container.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.addSubview(view)
+    }
+}
+
+struct PlayerOverlay: View {
+    @EnvironmentObject private var playback: PlaybackCoordinator
+
+    var body: some View {
+        if let controller = playback.controller {
+            PlayerHost(vm: controller, expanded: playback.isExpanded)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+}
+
+struct PlayerHost: View {
+    @ObservedObject var vm: PlayerController
+    let expanded: Bool
+    @EnvironmentObject private var playback: PlaybackCoordinator
+
+    @State private var showControls = true
+    @State private var showTracks = false
+    @State private var scrubbing = false
+    @State private var scrubValue: Double = 0
+    @State private var hideToken = 0
+    @State private var dragY: CGFloat = 0
+
+    private let miniHeight: CGFloat = 68
+    private let miniVideoWidth: CGFloat = 108
+
+    var body: some View {
+        GeometryReader { geo in
+            let size = geo.size
+            let insets = OrientationLock.safeInsets
+            let barCenterY = size.height - insets.bottom - 49 - 10 - miniHeight / 2
+            let videoW = expanded ? size.width : miniVideoWidth
+            let videoH = expanded ? size.height : miniHeight - 10
+            let videoX = expanded ? size.width / 2 : 12 + 5 + miniVideoWidth / 2
+            let videoY = expanded ? size.height / 2 + dragY : barCenterY
+            let dragScale = expanded ? max(0.75, 1 - dragY / 900) : 1
+
+            ZStack(alignment: .topLeading) {
+                if expanded {
+                    Color.black
+                        .opacity(1 - Double(min(dragY, 300)) / 450)
+                        .transition(.opacity)
+                }
+
+                if !expanded {
+                    miniBar(width: size.width - 24)
+                        .position(x: size.width / 2, y: barCenterY)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                }
+
+                VideoSurface(engine: vm.engine)
+                    .frame(width: videoW, height: videoH)
+                    .clipShape(RoundedRectangle(cornerRadius: expanded ? (dragY > 0 ? 18 : 0) : 10, style: .continuous))
+                    .scaleEffect(dragScale)
+                    .position(x: videoX, y: videoY)
+                    .allowsHitTesting(false)
+
+                if expanded {
+                    expandedLayer(size: size)
+                        .offset(y: dragY)
+                        .opacity(dragY > 10 ? 0 : 1)
+                }
+            }
+            .frame(width: size.width, height: size.height)
+        }
+        .ignoresSafeArea()
+        .statusBarHidden(expanded)
+        .persistentSystemOverlays(expanded ? .hidden : .automatic)
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
+            scheduleHide()
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
+        .onChange(of: vm.finished) { done in
+            if done { playback.close() }
+        }
+        .onChange(of: expanded) { isExpanded in
+            if isExpanded {
+                showControls = true
+                scheduleHide()
+            }
+        }
+        .sheet(isPresented: $showTracks) {
+            TrackSelectionSheet(vm: vm)
+        }
+    }
+
+    // MARK: - Mini-player
+
+    private func miniBar(width: CGFloat) -> some View {
+        HStack(spacing: 12) {
+            Color.clear.frame(width: miniVideoWidth, height: miniHeight - 10)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(vm.entry.playerTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text(vm.entry.playerSubtitle ?? (vm.isLive ? "Live" : vm.entry.group))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button {
+                vm.togglePlay()
+            } label: {
+                Image(systemName: vm.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.title3)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button {
+                playback.close()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.headline)
+                    .frame(width: 36, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 5)
+        .frame(width: width, height: miniHeight)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(alignment: .bottom) {
+            if !vm.isLive && vm.durationMs > 0 {
+                ProgressLine(value: vm.position)
+                    .frame(height: 2)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 1)
+            }
+        }
+        .shadow(color: .black.opacity(0.5), radius: 16, y: 6)
+        .contentShape(Rectangle())
+        .onTapGesture { playback.expand() }
+        .gesture(
+            DragGesture(minimumDistance: 12).onEnded { value in
+                if value.translation.height < -30 { playback.expand() }
+                if value.translation.height > 40 { playback.close() }
+            }
+        )
+    }
+
+    // MARK: - Volledig scherm
+
+    private func expandedLayer(size: CGSize) -> some View {
+        ZStack {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { vm.isFill.toggle() }
+                .onTapGesture { toggleControls() }
+                .gesture(
+                    DragGesture(minimumDistance: 15)
+                        .onChanged { value in
+                            if value.translation.height > 0 { dragY = value.translation.height }
+                        }
+                        .onEnded { value in
+                            if value.translation.height > 120 {
+                                playback.minimize()
+                                dragY = 0
+                            } else {
+                                withAnimation(kronixSpring) { dragY = 0 }
+                            }
+                        }
+                )
+
+            if vm.isBuffering && vm.errorText == nil {
+                ProgressView()
+                    .tint(.white)
+                    .scaleEffect(1.6)
+                    .allowsHitTesting(false)
+            }
+
+            if showControls && vm.errorText == nil {
+                controls.transition(.opacity)
+            }
+
+            if vm.showNextPill && !showControls {
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        nextPillButton
+                    }
+                }
+                .padding(28)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+
+            if let c = vm.countdown, let next = vm.nextEpisode {
+                countdownOverlay(seconds: c, next: next)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+
+            if let err = vm.errorText {
+                errorOverlay(err)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .animation(.easeInOut(duration: 0.25), value: vm.showNextPill)
+        .animation(.easeInOut(duration: 0.25), value: vm.countdown)
+    }
+
+    private var controls: some View {
+        let insets = OrientationLock.safeInsets
+        return ZStack {
+            LinearGradient(colors: [.black.opacity(0.75), .clear, .clear, .black.opacity(0.85)],
+                           startPoint: .top, endPoint: .bottom)
+                .allowsHitTesting(false)
+
+            VStack(spacing: 0) {
+                topBar
+                Spacer()
+                centerButtons
+                Spacer()
+                if !vm.isLive { bottomBar }
+            }
+            .padding(.leading, max(24, insets.left))
+            .padding(.trailing, max(24, insets.right))
+            .padding(.top, max(14, insets.top))
+            .padding(.bottom, max(14, insets.bottom))
+        }
+    }
+
+    private var topBar: some View {
+        HStack(alignment: .center, spacing: 12) {
+            roundButton("chevron.down") { playback.minimize() }
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    if vm.isLive {
+                        Text("LIVE")
+                            .font(.caption2.weight(.heavy))
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Color.red, in: RoundedRectangle(cornerRadius: 4))
+                    }
+                    if vm.isOffline {
+                        Image(systemName: "arrow.down.circle.fill").foregroundStyle(Theme.accent2)
+                    }
+                    Text(vm.entry.playerTitle)
+                        .font(.headline)
+                        .lineLimit(1)
+                }
+                if let sub = vm.entry.playerSubtitle {
+                    Text(sub)
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(1)
+                }
+            }
+            .foregroundStyle(.white)
+
+            Spacer()
+
+            if vm.nextEpisode != nil {
+                Button {
+                    vm.playNext()
+                    scheduleHide()
+                } label: {
+                    Label("Volgende", systemImage: "forward.end.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+                .foregroundStyle(.white)
+            }
+
+            if vm.supportsPiP {
+                roundButton(vm.isPiPActive ? "pip.exit" : "pip.enter") {
+                    vm.togglePiP()
+                    scheduleHide()
+                }
+            }
+            roundButton(vm.isFill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
+                vm.isFill.toggle()
+                scheduleHide()
+            }
+            roundButton("captions.bubble.fill") {
+                showTracks = true
+                hideToken += 1
+            }
+            roundButton("xmark") { playback.close() }
+        }
+    }
+
+    private var centerButtons: some View {
+        HStack(spacing: 56) {
+            if !vm.isLive {
+                roundButton("gobackward.10", size: 26) {
+                    vm.skip(seconds: -10)
+                    scheduleHide()
+                }
+            }
+            Button {
+                vm.togglePlay()
+                scheduleHide()
+            } label: {
+                Image(systemName: vm.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 34, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 78, height: 78)
+                    .background(Theme.gradient, in: Circle())
+                    .shadow(color: Theme.accent.opacity(0.5), radius: 14)
+            }
+            .buttonStyle(PressableStyle())
+            if !vm.isLive {
+                roundButton("goforward.10", size: 26) {
+                    vm.skip(seconds: 10)
+                    scheduleHide()
+                }
+            }
+        }
+    }
+
+    private var bottomBar: some View {
+        VStack(spacing: 6) {
+            if vm.showNextPill {
+                HStack {
+                    Spacer()
+                    nextPillButton
+                }
+            }
+            HStack(spacing: 12) {
+                Text(format(ms: scrubbing ? Int(scrubValue * Double(vm.durationMs)) : vm.timeMs))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.white)
+                    .frame(minWidth: 56, alignment: .leading)
+
+                Slider(
+                    value: Binding(get: { scrubbing ? scrubValue : vm.position },
+                                   set: { scrubValue = $0 }),
+                    in: 0...1,
+                    onEditingChanged: { editing in
+                        if editing {
+                            scrubValue = vm.position
+                            scrubbing = true
+                            hideToken += 1
+                        } else {
+                            vm.seek(to: scrubValue)
+                            scrubbing = false
+                            scheduleHide()
+                        }
+                    }
+                )
+                .tint(Theme.accent)
+
+                Text("-" + format(ms: scrubbing ? Int((1 - scrubValue) * Double(vm.durationMs)) : vm.remainingMs))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.white)
+                    .frame(minWidth: 56, alignment: .trailing)
+            }
+        }
+    }
+
+    private var nextPillButton: some View {
+        Button {
+            vm.playNext()
+        } label: {
+            Label("Volgende aflevering", systemImage: "forward.fill")
+                .font(.subheadline.weight(.bold))
+                .padding(.horizontal, 18).padding(.vertical, 12)
+                .background(Color.white, in: Capsule())
+                .foregroundStyle(.black)
+                .shadow(radius: 8)
+        }
+        .buttonStyle(PressableStyle())
+    }
+
+    private func countdownOverlay(seconds: Int, next: MediaEntry) -> some View {
+        VStack {
+            Spacer()
+            HStack {
+                Spacer()
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Volgende aflevering over \(seconds)")
+                        .font(.headline)
+                        .contentTransition(.numericText())
+                    Text(next.playerSubtitle ?? next.episodeCode)
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.8))
+                        .lineLimit(2)
+                    HStack(spacing: 10) {
+                        Button {
+                            vm.playNext()
+                        } label: {
+                            Label("Nu afspelen", systemImage: "play.fill")
+                                .font(.subheadline.weight(.bold))
+                                .padding(.horizontal, 16).padding(.vertical, 10)
+                                .background(Color.white, in: Capsule())
+                                .foregroundStyle(.black)
+                        }
+                        Button("Sluiten") { playback.close() }
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 16).padding(.vertical, 10)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .foregroundStyle(.white)
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(18)
+                .frame(maxWidth: 360, alignment: .leading)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+        }
+        .padding(28)
+    }
+
+    private func errorOverlay(_ message: String) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 40))
+                .foregroundStyle(.yellow)
+            Text(message)
+                .font(.headline)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.white)
+                .frame(maxWidth: 420)
+            HStack(spacing: 12) {
+                Button {
+                    vm.retry()
+                } label: {
+                    Label("Opnieuw proberen", systemImage: "arrow.clockwise")
+                        .font(.subheadline.weight(.bold))
+                        .padding(.horizontal, 18).padding(.vertical, 11)
+                        .background(Theme.gradient, in: Capsule())
+                        .foregroundStyle(.white)
+                }
+                Button("Sluiten") { playback.close() }
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 18).padding(.vertical, 11)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .foregroundStyle(.white)
+            }
+        }
+        .padding(30)
+    }
+
+    private func roundButton(_ icon: String, size: CGFloat = 17, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: size * 2.4, height: size * 2.4)
+                .background(.ultraThinMaterial, in: Circle())
+        }
+        .buttonStyle(PressableStyle())
+    }
+
+    // MARK: - Helpers
+
+    private func toggleControls() {
+        withAnimation(.easeInOut(duration: 0.2)) { showControls.toggle() }
+        if showControls { scheduleHide() }
+    }
+
+    private func scheduleHide() {
+        hideToken += 1
+        let token = hideToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            guard token == hideToken, vm.isPlaying, !scrubbing, !showTracks else { return }
+            withAnimation(.easeInOut(duration: 0.3)) { showControls = false }
+        }
+    }
+
+    private func format(ms: Int) -> String {
+        let total = max(0, ms / 1000)
+        let h = total / 3600, m = (total % 3600) / 60, s = total % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+}
+
+struct TrackSelectionSheet: View {
+    @ObservedObject var vm: PlayerController
+    @Environment(\.dismiss) private var dismiss
+    @State private var savedText: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Audio") {
+                    if vm.audioTracks.isEmpty {
+                        Text("Geen extra audiosporen gevonden").foregroundStyle(.secondary)
+                    }
+                    ForEach(vm.audioTracks) { track in
+                        trackRow(track.name, selected: track.id == vm.currentAudio) { vm.selectAudio(track.id) }
+                    }
+                }
+
+                Section("Ondertiteling") {
+                    trackRow("Uit", selected: vm.currentSubtitle == nil) { vm.selectSubtitle(nil) }
+                    ForEach(vm.subtitleTracks) { track in
+                        trackRow(track.name, selected: track.id == vm.currentSubtitle) { vm.selectSubtitle(track.id) }
+                    }
+                }
+
+                if let season = vm.currentSeason {
+                    Section {
+                        Button {
+                            withAnimation { savedText = vm.rememberForSeason(allSeasons: false) }
+                        } label: {
+                            Label("Onthoud voor \(Series.seasonTitle(season).lowercased())", systemImage: "pin.fill")
+                        }
+                        Button {
+                            withAnimation { savedText = vm.rememberForSeason(allSeasons: true) }
+                        } label: {
+                            Label("Onthoud voor alle seizoenen", systemImage: "square.stack.3d.up.fill")
+                        }
+                    } header: {
+                        Text("Voorkeur opslaan")
+                    } footer: {
+                        Text(savedText.map { "Opgeslagen – \($0)" } ??
+                             "Elke aflevering start dan automatisch met deze audio en ondertiteling.")
+                    }
+                }
+            }
+            .navigationTitle("Audio & ondertiteling")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Klaar") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .preferredColorScheme(.dark)
+    }
+
+    private func trackRow(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title).foregroundStyle(.primary)
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(Theme.accent)
+                        .fontWeight(.bold)
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+        }
+        .animation(.spring(response: 0.3), value: selected)
+    }
+}

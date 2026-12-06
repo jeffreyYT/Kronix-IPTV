@@ -1,0 +1,131 @@
+import SwiftUI
+import AVFoundation
+
+@main
+struct KronixIPTVApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
+    // Bewust geen @StateObject: zo hertekent de hele app niet bij elke kleine wijziging.
+    private let library: LibraryStore
+    private let userData: UserDataStore
+    private let profiles: ProfileStore
+    private let downloads = DownloadManager.shared
+    private let playback = PlaybackCoordinator()
+
+    init() {
+        let ud = UserDataStore()
+        userData = ud
+        profiles = ProfileStore(userData: ud)
+        library = LibraryStore()
+
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setActive(true)
+
+        let tab = UITabBarAppearance()
+        tab.configureWithTransparentBackground()
+        tab.backgroundEffect = UIBlurEffect(style: .systemChromeMaterialDark)
+        tab.backgroundColor = UIColor(red: 0.05, green: 0.05, blue: 0.08, alpha: 0.75)
+        UITabBar.appearance().standardAppearance = tab
+        UITabBar.appearance().scrollEdgeAppearance = tab
+
+        let nav = UINavigationBarAppearance()
+        nav.configureWithTransparentBackground()
+        nav.backgroundEffect = UIBlurEffect(style: .systemChromeMaterialDark)
+        nav.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
+        nav.titleTextAttributes = [.foregroundColor: UIColor.white]
+        UINavigationBar.appearance().standardAppearance = nav
+        UINavigationBar.appearance().compactAppearance = nav
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(library)
+                .environmentObject(userData)
+                .environmentObject(profiles)
+                .environmentObject(downloads)
+                .environmentObject(downloads.index)
+                .environmentObject(playback)
+                .preferredColorScheme(.dark)
+                .tint(Theme.accent)
+                .onAppear {
+                    playback.configure(library: library, userData: userData, downloads: downloads)
+                    library.loadActive()
+                }
+                .onOpenURL { url in library.importFile(url) }
+        }
+    }
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        if UIDevice.current.userInterfaceIdiom == .pad { OrientationLock.current = .all }
+        _ = DownloadManager.shared
+        return true
+    }
+
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        OrientationLock.current
+    }
+
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        DownloadManager.shared.backgroundCompletionHandler = completionHandler
+    }
+}
+
+struct RootView: View {
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var profiles: ProfileStore
+    @EnvironmentObject private var downloadIndex: DownloadIndex
+    @State private var tab = 0
+
+    var body: some View {
+        ZStack {
+            TabView(selection: $tab) {
+                HomeView()
+                    .tabItem { Label("Home", systemImage: "house.fill") }
+                    .tag(0)
+                LiveTVView()
+                    .tabItem { Label("Live TV", systemImage: "dot.radiowaves.left.and.right") }
+                    .tag(1)
+                MoviesView()
+                    .tabItem { Label("Films", systemImage: "film.fill") }
+                    .tag(2)
+                SeriesListView()
+                    .tabItem { Label("Series", systemImage: "play.tv.fill") }
+                    .tag(3)
+                DownloadsView()
+                    .tabItem { Label("Downloads", systemImage: "arrow.down.circle.fill") }
+                    .badge(downloadIndex.activeCount)
+                    .tag(4)
+            }
+            .id(profiles.activeID)
+            .transition(.opacity)
+
+            PlayerOverlay()
+
+            if profiles.showPicker {
+                ProfilePickerView()
+                    .transition(.asymmetric(insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 1.08))))
+                    .zIndex(10)
+            }
+
+            if library.isLoading {
+                LoadingOverlay(message: library.loadingMessage)
+                    .transition(.opacity)
+                    .zIndex(11)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: library.isLoading)
+        .sheet(isPresented: $profiles.showSettings) { SettingsView() }
+        .alert("Er ging iets mis",
+               isPresented: Binding(get: { library.errorMessage != nil },
+                                    set: { if !$0 { library.errorMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(library.errorMessage ?? "")
+        }
+    }
+}
