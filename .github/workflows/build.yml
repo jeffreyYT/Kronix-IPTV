@@ -1,0 +1,61 @@
+name: Kronix IPTV bouwen
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Code ophalen
+        uses: actions/checkout@v4
+
+      - name: Tools installeren
+        run: |
+          brew install xcodegen
+          pod --version || sudo gem install cocoapods --no-document
+
+      - name: Xcode-project genereren
+        run: xcodegen generate
+
+      - name: VLCKit installeren
+        run: pod install --repo-update
+
+      - name: App bouwen
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -workspace KronixIPTV.xcworkspace \
+            -scheme KronixIPTV \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | grep -E "error:|warning: unable|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/Build/Products/Release-iphoneos/KronixIPTV.app
+
+      - name: Foutlog bewaren
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+
+      - name: IPA maken
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/KronixIPTV.app Payload/
+          zip -qry KronixIPTV.ipa Payload
+          ls -lh KronixIPTV.ipa
+
+      - name: IPA uploaden
+        uses: actions/upload-artifact@v4
+        with:
+          name: KronixIPTV-ipa
+          path: KronixIPTV.ipa
