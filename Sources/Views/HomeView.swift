@@ -36,12 +36,8 @@ struct HomeView: View {
     private var heroItems: [HomeItem] {
         let lib = library.library
         var items: [HomeItem] = []
-        for group in lib.movieGroups.prefix(4) {
-            if let m = lib.moviesByGroup[group]?.first(where: { $0.logo != nil }) { items.append(.movie(m)) }
-        }
-        for group in lib.seriesGroups.prefix(3) {
-            if let s = lib.seriesByGroup[group]?.first(where: { $0.poster != nil }) { items.append(.series(s)) }
-        }
+        items += Array(lib.movies.lazy.filter { $0.logo != nil }.prefix(4)).map { HomeItem.movie($0) }
+        items += Array(lib.series.lazy.filter { $0.poster != nil }.prefix(3)).map { HomeItem.series($0) }
         return Array(items.prefix(6))
     }
 
@@ -93,12 +89,31 @@ struct HomeView: View {
                         LazyVStack(alignment: .leading, spacing: 26) {
                             let hero = heroItems
                             if !hero.isEmpty {
-                                HeroCarousel(items: hero, zoom: zoom)
+                                // Uitrekkende header bij omlaag trekken, licht parallax-effect bij scrollen.
+                                GeometryReader { geo in
+                                    let minY = geo.frame(in: .global).minY
+                                    HeroCarousel(items: hero, zoom: zoom)
+                                        .frame(height: 520 + max(0, minY))
+                                        .offset(y: minY > 0 ? -minY : -minY * 0.35)
+                                        .opacity(minY < 0 ? max(0.3, 1 + Double(minY) / 600) : 1)
+                                }
+                                .frame(height: 520)
                             }
 
                             let cont = continueItems
                             if !cont.isEmpty {
                                 HomeRow(title: "Verder kijken", items: cont, zoom: zoom, showProgress: true)
+                            }
+
+                            if !library.library.movies.isEmpty {
+                                HomeRow(title: "Nieuwe films",
+                                        items: library.library.movies.prefix(20).map { HomeItem.movie($0) },
+                                        zoom: zoom)
+                            }
+                            if !library.library.series.isEmpty {
+                                HomeRow(title: "Nieuwe afleveringen",
+                                        items: library.library.series.prefix(20).map { HomeItem.series($0) },
+                                        zoom: zoom)
                             }
 
                             let favs = favoriteItems
@@ -199,7 +214,6 @@ struct HeroCarousel: View {
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .automatic))
-        .frame(height: 520)
         .onReceive(timer) { _ in
             guard items.count > 1 else { return }
             withAnimation(.easeInOut(duration: 0.6)) { page = (page + 1) % items.count }

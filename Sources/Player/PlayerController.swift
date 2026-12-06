@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import MediaPlayer
+import AVFoundation
 
 final class PlayerController: ObservableObject {
     @Published private(set) var entry: MediaEntry
@@ -82,6 +83,8 @@ final class PlayerController: ObservableObject {
     // MARK: - Besturing
 
     func start() {
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setActive(true)
         setupRemoteCommands()
         load(entry)
         timer?.invalidate()

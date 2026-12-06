@@ -7,16 +7,19 @@ struct MoviesView: View {
     @State private var category: String?
     @State private var search = ""
     @State private var query = ""
+    @State private var showGenres = false
+    @AppStorage("sort.movies.az") private var sortAZ = false
     @Namespace private var zoom
 
     private var movies: [MediaEntry] {
+        let base = sortAZ ? library.library.moviesAZ : library.library.movies
         var list: [MediaEntry]
         if category == CategoryChips.favorites {
-            list = library.library.movies.filter { userData.isFavorite($0.url) }
+            list = base.filter { userData.isFavorite($0.url) }
         } else if let c = category {
-            list = library.library.moviesByGroup[c] ?? []
+            list = sortAZ ? base.filter { $0.group == c } : (library.library.moviesByGroup[c] ?? [])
         } else {
-            list = library.library.movies
+            list = base
         }
         if !query.isEmpty {
             list = list.filter { $0.name.localizedCaseInsensitiveContains(query) }
@@ -46,6 +49,20 @@ struct MoviesView: View {
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
+                            if query.isEmpty {
+                                Picker("Weergave", selection: $showGenres.animation(.easeInOut(duration: 0.25))) {
+                                    Text("Ontdekken").tag(false)
+                                    Text("Genres").tag(true)
+                                }
+                                .pickerStyle(.segmented)
+                                .padding(.horizontal)
+                                .padding(.top, 4)
+                            }
+
+                            if showGenres && query.isEmpty {
+                                GenreGrid()
+                                    .transition(.opacity.combined(with: .move(edge: .trailing)))
+                            } else {
                             let cont = continueWatching
                             if query.isEmpty && category == nil && !cont.isEmpty {
                                 SectionHeader(title: "Verder kijken")
@@ -77,7 +94,8 @@ struct MoviesView: View {
                                             NavigationLink(value: movie) {
                                                 PosterCard(title: movie.name, imageURL: movie.logo,
                                                            progress: userData.progress(for: movie.url)?.fraction,
-                                                           downloaded: downloadIndex.isDownloaded(movie))
+                                                           downloaded: downloadIndex.isDownloaded(movie),
+                                                           caption: movie.year.map { String($0) })
                                                     .zoomSource(movie.url, in: zoom)
                                             }
                                             .buttonStyle(PressableStyle())
@@ -90,6 +108,7 @@ struct MoviesView: View {
                             } header: {
                                 CategoryChips(options: [CategoryChips.favorites] + library.library.movieGroups, selected: $category)
                                     .background(Theme.background.opacity(0.96))
+                            }
                             }
                         }
                         .padding(.bottom, 110)
@@ -105,9 +124,19 @@ struct MoviesView: View {
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 if !Task.isCancelled { withAnimation(.easeInOut(duration: 0.2)) { query = search } }
             }
-            .toolbar { ToolbarItem(placement: .navigationBarTrailing) { ProfileToolbarButton() } }
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    HStack(spacing: 14) {
+                        SortMenu(sortAZ: $sortAZ)
+                        ProfileToolbarButton()
+                    }
+                }
+            }
             .navigationDestination(for: MediaEntry.self) { movie in
                 MovieDetailView(entry: movie).zoomDestination(movie.url, in: zoom)
+            }
+            .navigationDestination(for: Genre.self) { genre in
+                GenreMoviesView(genre: genre)
             }
         }
     }
@@ -115,6 +144,7 @@ struct MoviesView: View {
 
 struct MovieDetailView: View {
     let entry: MediaEntry
+    @State private var appeared = false
     @EnvironmentObject private var userData: UserDataStore
     @EnvironmentObject private var playback: PlaybackCoordinator
 
@@ -142,6 +172,8 @@ struct MovieDetailView: View {
                 VStack(spacing: 6) {
                     Text(entry.name)
                         .font(.title2.weight(.bold))
+                        .opacity(appeared ? 1 : 0)
+                        .offset(y: appeared ? 0 : 16)
                         .multilineTextAlignment(.center)
                     Text(entry.group)
                         .font(.subheadline)
@@ -151,6 +183,7 @@ struct MovieDetailView: View {
 
                 VStack(spacing: 12) {
                     Button {
+                        Haptics.tap()
                         playback.play(entry)
                     } label: {
                         if let p = progress, !p.isWatched, p.fraction > 0.01 {
@@ -194,5 +227,8 @@ struct MovieDetailView: View {
         .background(Theme.background.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .animation(.spring(response: 0.35), value: progress?.isWatched)
+        .onAppear {
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.8).delay(0.1)) { appeared = true }
+        }
     }
 }

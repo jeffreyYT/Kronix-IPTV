@@ -36,6 +36,9 @@ struct MediaEntry: Identifiable, Hashable, Codable {
         return "Afl. \(e) · \(seasonText)"
     }
 
+    /// Jaartal uit de titel, bijv. "Dune (2021)" → 2021.
+    var year: Int? { SortInfo.year(name) }
+
     /// Titel zoals getoond in de speler
     var playerTitle: String {
         kind == .episode ? (seriesName ?? name) : name
@@ -95,6 +98,11 @@ struct Library {
     var liveByGroup: [String: [MediaEntry]] = [:]
     var moviesByGroup: [String: [MediaEntry]] = [:]
     var seriesByGroup: [String: [Series]] = [:]
+    /// Films alfabetisch (standaard staat alles op "nieuwste eerst").
+    var moviesAZ: [MediaEntry] = []
+    var seriesAZ: [Series] = []
+    /// Films per genre (sleutel = Genre.id), nieuwste eerst.
+    var movieGenres: [String: [MediaEntry]] = [:]
 
     var isEmpty: Bool { live.isEmpty && movies.isEmpty && series.isEmpty }
 
@@ -138,8 +146,26 @@ struct Library {
             }
         }
 
+        // Films: nieuwste eerst (jaartal, daarna hoogste stream-ID = laatst toegevoegd).
+        lib.movies = SortInfo.newestFirst(lib.movies)
+        for (group, list) in lib.moviesByGroup { lib.moviesByGroup[group] = SortInfo.newestFirst(list) }
+        lib.moviesAZ = lib.movies.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        var genreOfGroup: [String: [String]] = [:]
+        for movie in lib.movies {
+            let genres: [String]
+            if let known = genreOfGroup[movie.group] {
+                genres = known
+            } else {
+                genres = Genre.detect(in: movie.group)
+                genreOfGroup[movie.group] = genres
+            }
+            for g in genres { lib.movieGenres[g, default: []].append(movie) }
+        }
+
+        var newestEpisodeID: [String: Int] = [:]
         for key in order {
             guard let a = acc[key] else { continue }
+            newestEpisodeID[key] = a.seasons.values.joined().map { SortInfo.streamID($0.url) }.max() ?? 0
             var sorted: [Int: [MediaEntry]] = [:]
             for (number, list) in a.seasons {
                 sorted[number] = list.sorted { ($0.episode ?? Int.max, $0.name) < ($1.episode ?? Int.max, $1.name) }
@@ -150,6 +176,12 @@ struct Library {
             lib.seriesByKey[key] = series
             lib.seriesByGroup[series.group, default: []].append(series)
         }
+
+        // Series: laatst bijgewerkt (nieuwste aflevering) bovenaan.
+        func newer(_ a: Series, _ b: Series) -> Bool { (newestEpisodeID[a.id] ?? 0) > (newestEpisodeID[b.id] ?? 0) }
+        lib.series.sort(by: newer)
+        for (group, list) in lib.seriesByGroup { lib.seriesByGroup[group] = list.sorted(by: newer) }
+        lib.seriesAZ = lib.series.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         return lib
     }
 }
@@ -298,4 +330,86 @@ struct SubtitleStyle: Equatable {
     var scale: Double
     var color: SubtitleColor
     var background: SubtitleBackground
+}
+
+// MARK: - Sorteren
+
+enum SortInfo {
+    private static let parenYear = try! NSRegularExpression(pattern: #"\((19|20)\d{2}\)"#)
+    private static let trailingYear = try! NSRegularExpression(pattern: #"(?:^|\s)((?:19|20)\d{2})\s*$"#)
+    private static let maxYear = Calendar.current.component(.year, from: Date()) + 1
+
+    static func year(_ name: String) -> Int? {
+        let ns = name as NSString
+        let range = NSRange(location: 0, length: ns.length)
+        if let m = parenYear.firstMatch(in: name, range: range) {
+            let text = ns.substring(with: m.range).trimmingCharacters(in: CharacterSet(charactersIn: "()"))
+            if let y = Int(text), y <= maxYear { return y }
+        }
+        if let m = trailingYear.firstMatch(in: name, range: range), m.numberOfRanges > 1 {
+            if let y = Int(ns.substring(with: m.range(at: 1))), y <= maxYear { return y }
+        }
+        return nil
+    }
+
+    /// Het nummer in de stream-URL (bij Xtream: hoger = later toegevoegd).
+    static func streamID(_ url: String) -> Int {
+        var last = Substring(url)
+        if let q = last.firstIndex(of: "?") { last = last[..<q] }
+        if let slash = last.lastIndex(of: "/") { last = last[last.index(after: slash)...] }
+        if let dot = last.firstIndex(of: ".") { last = last[..<dot] }
+        return Int(last) ?? 0
+    }
+
+    static func newestFirst(_ list: [MediaEntry]) -> [MediaEntry] {
+        let keyed = list.map { (entry: $0, year: year($0.name) ?? 0, id: streamID($0.url)) }
+        return keyed.sorted { ($0.year, $0.id) > ($1.year, $1.id) }.map { $0.entry }
+    }
+}
+
+// MARK: - Genres
+
+struct Genre: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let icon: String
+    let prefixes: [String]
+    let phrases: [String]
+    let hue: Double
+
+    static let all: [Genre] = [
+        Genre(id: "action", name: "Actie", icon: "flame.fill", prefixes: ["action", "actie"], phrases: [], hue: 0.02),
+        Genre(id: "adventure", name: "Avontuur", icon: "map.fill", prefixes: ["adventure", "avontuur"], phrases: [], hue: 0.09),
+        Genre(id: "animation", name: "Animatie", icon: "sparkles", prefixes: ["animat", "cartoon", "anime"], phrases: [], hue: 0.14),
+        Genre(id: "comedy", name: "Komedie", icon: "face.smiling.fill", prefixes: ["comed", "komedie", "humor"], phrases: [], hue: 0.12),
+        Genre(id: "crime", name: "Misdaad", icon: "magnifyingglass", prefixes: ["crime", "misdaad", "criminal"], phrases: [], hue: 0.6),
+        Genre(id: "documentary", name: "Documentaire", icon: "camera.fill", prefixes: ["docu"], phrases: [], hue: 0.33),
+        Genre(id: "drama", name: "Drama", icon: "theatermasks.fill", prefixes: ["drama"], phrases: [], hue: 0.75),
+        Genre(id: "family", name: "Familie", icon: "house.fill", prefixes: ["family", "familie"], phrases: [], hue: 0.38),
+        Genre(id: "kids", name: "Kids", icon: "balloon.fill", prefixes: ["kids", "kinder", "jeugd", "children"], phrases: [], hue: 0.48),
+        Genre(id: "fantasy", name: "Fantasy", icon: "wand.and.stars", prefixes: ["fantasy"], phrases: [], hue: 0.8),
+        Genre(id: "horror", name: "Horror", icon: "moon.stars.fill", prefixes: ["horror"], phrases: [], hue: 0.0),
+        Genre(id: "thriller", name: "Thriller", icon: "exclamationmark.triangle.fill", prefixes: ["thriller", "suspense"], phrases: [], hue: 0.97),
+        Genre(id: "scifi", name: "Sciencefiction", icon: "atom", prefixes: ["scifi"], phrases: ["sci-fi", "sci fi", "science fiction", "sciencefiction"], hue: 0.55),
+        Genre(id: "romance", name: "Romantiek", icon: "heart.fill", prefixes: ["romance", "romantiek", "romantic", "romcom"], phrases: [], hue: 0.92),
+        Genre(id: "mystery", name: "Mysterie", icon: "questionmark.circle.fill", prefixes: ["myster"], phrases: [], hue: 0.7),
+        Genre(id: "war", name: "Oorlog", icon: "shield.fill", prefixes: ["oorlog"], phrases: [" war ", "war movies", "war films"], hue: 0.1),
+        Genre(id: "western", name: "Western", icon: "sun.max.fill", prefixes: ["western"], phrases: [], hue: 0.08),
+        Genre(id: "music", name: "Muziek", icon: "music.note", prefixes: ["music", "muziek"], phrases: [], hue: 0.85),
+        Genre(id: "sport", name: "Sport", icon: "sportscourt.fill", prefixes: ["sport"], phrases: [], hue: 0.3),
+        Genre(id: "biography", name: "Biografie", icon: "person.fill", prefixes: ["biograph", "biografie", "biopic"], phrases: [], hue: 0.18),
+        Genre(id: "christmas", name: "Kerst", icon: "gift.fill", prefixes: ["christmas", "kerst", "xmas"], phrases: [], hue: 0.36)
+    ]
+
+    static let byID: [String: Genre] = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+
+    /// Welke genres een categorienaam bevat (bijv. "NL | Horror & Thriller" → horror, thriller).
+    static func detect(in group: String) -> [String] {
+        let lower = " " + group.lowercased() + " "
+        let tokens = lower.components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty }
+        return all.filter { genre in
+            tokens.contains { token in genre.prefixes.contains { token.hasPrefix($0) } } ||
+                genre.phrases.contains { lower.contains($0) }
+        }.map { $0.id }
+    }
 }

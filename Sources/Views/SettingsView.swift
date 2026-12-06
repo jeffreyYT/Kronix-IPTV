@@ -11,6 +11,8 @@ struct SettingsView: View {
     @State private var confirmResetProgress = false
     @State private var playlistToDelete: Playlist?
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("introEnabled") private var introEnabled = true
+    @AppStorage("introSound") private var introSound = true
 
     var body: some View {
         NavigationStack {
@@ -59,6 +61,12 @@ struct SettingsView: View {
                     Text("Kinderslot")
                 } footer: {
                     Text("Verbergt categorieën met bijvoorbeeld 'adult', 'xxx' of '18+' in de naam. Geldt per profiel, handig voor een kinderprofiel.")
+                }
+
+                Section("Intro") {
+                    Toggle("Intro-animatie bij opstarten", isOn: $introEnabled)
+                    Toggle("Intro-geluid", isOn: $introSound)
+                        .disabled(!introEnabled)
                 }
 
                 Section("Afspelen") {

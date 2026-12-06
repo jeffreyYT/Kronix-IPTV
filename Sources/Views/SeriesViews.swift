@@ -6,16 +6,18 @@ struct SeriesListView: View {
     @State private var category: String?
     @State private var search = ""
     @State private var query = ""
+    @AppStorage("sort.series.az") private var sortAZ = false
     @Namespace private var zoom
 
     private var seriesList: [Series] {
+        let base = sortAZ ? library.library.seriesAZ : library.library.series
         var list: [Series]
         if category == CategoryChips.favorites {
-            list = library.library.series.filter { userData.isFavorite("series:" + $0.id) }
+            list = base.filter { userData.isFavorite("series:" + $0.id) }
         } else if let c = category {
-            list = library.library.seriesByGroup[c] ?? []
+            list = sortAZ ? base.filter { $0.group == c } : (library.library.seriesByGroup[c] ?? [])
         } else {
-            list = library.library.series
+            list = base
         }
         if !query.isEmpty {
             list = list.filter { $0.name.localizedCaseInsensitiveContains(query) }
@@ -113,7 +115,14 @@ struct SeriesListView: View {
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 if !Task.isCancelled { withAnimation(.easeInOut(duration: 0.2)) { query = search } }
             }
-            .toolbar { ToolbarItem(placement: .navigationBarTrailing) { ProfileToolbarButton() } }
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    HStack(spacing: 14) {
+                        SortMenu(sortAZ: $sortAZ)
+                        ProfileToolbarButton()
+                    }
+                }
+            }
             .navigationDestination(for: Series.self) { series in
                 SeriesDetailView(series: series).zoomDestination(series.id, in: zoom)
             }
@@ -141,6 +150,7 @@ struct SeriesDetailView: View {
     @State private var showLanguage = false
     @State private var direction: Edge = .trailing
     @State private var showSeasonPicker = false
+    @State private var appeared = false
 
     init(series: Series) {
         self.series = series
@@ -210,9 +220,16 @@ struct SeriesDetailView: View {
                     .padding(.horizontal)
 
                 LazyVStack(spacing: 10) {
-                    ForEach(episodes) { episode in
+                    ForEach(Array(episodes.enumerated()), id: \.element.id) { index, episode in
                         EpisodeRow(episode: episode, fallbackImage: series.poster)
-                            .onTapGesture { playback.play(episode) }
+                            .onTapGesture {
+                                Haptics.tap()
+                                playback.play(episode)
+                            }
+                            .opacity(appeared ? 1 : 0)
+                            .offset(y: appeared ? 0 : 24)
+                            .animation(.spring(response: 0.5, dampingFraction: 0.85).delay(Double(min(index, 8)) * 0.04),
+                                       value: appeared)
                     }
                 }
                 .padding(.horizontal)
@@ -250,6 +267,7 @@ struct SeriesDetailView: View {
                 .transition(.opacity)
             }
         }
+        .onAppear { appeared = true }
         .toolbar(showSeasonPicker ? .hidden : .visible, for: .navigationBar)
         .toolbar(showSeasonPicker ? .hidden : .visible, for: .tabBar)
     }

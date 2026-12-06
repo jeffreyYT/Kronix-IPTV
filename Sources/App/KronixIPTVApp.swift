@@ -25,7 +25,7 @@ struct KronixIPTVApp: App {
         profiles = p
         library = lib
 
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setCategory(.ambient)
         try? AVAudioSession.sharedInstance().setActive(true)
 
         let tab = UITabBarAppearance()
@@ -87,7 +87,7 @@ struct RootView: View {
     @EnvironmentObject private var profiles: ProfileStore
     @EnvironmentObject private var downloadIndex: DownloadIndex
     @State private var tab = 0
-    @State private var showSplash = true
+    @State private var showSplash = UserDefaults.standard.object(forKey: "introEnabled") as? Bool ?? true
 
     var body: some View {
         ZStack {
@@ -111,6 +111,7 @@ struct RootView: View {
             }
             .id(profiles.activeID)
             .transition(.opacity)
+            .onChange(of: tab) { _ in UISelectionFeedbackGenerator().selectionChanged() }
 
             PlayerOverlay()
 
