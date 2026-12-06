@@ -15,8 +15,15 @@ struct KronixIPTVApp: App {
     init() {
         let ud = UserDataStore()
         userData = ud
-        profiles = ProfileStore(userData: ud)
-        library = LibraryStore()
+        let p = ProfileStore(userData: ud)
+        let lib = LibraryStore()
+        lib.setHideAdult(ud.hideAdult)
+        p.onProfileChanged = { [weak lib, weak ud] in
+            guard let lib, let ud else { return }
+            lib.setHideAdult(ud.hideAdult)
+        }
+        profiles = p
+        library = lib
 
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
@@ -80,6 +87,7 @@ struct RootView: View {
     @EnvironmentObject private var profiles: ProfileStore
     @EnvironmentObject private var downloadIndex: DownloadIndex
     @State private var tab = 0
+    @State private var showSplash = true
 
     var body: some View {
         ZStack {
@@ -112,10 +120,15 @@ struct RootView: View {
                     .zIndex(10)
             }
 
-            if library.isLoading {
+            if library.isLoading && !showSplash {
                 LoadingOverlay(message: library.loadingMessage)
                     .transition(.opacity)
                     .zIndex(11)
+            }
+
+            if showSplash {
+                SplashView { showSplash = false }
+                    .zIndex(20)
             }
         }
         .animation(.easeInOut(duration: 0.25), value: library.isLoading)

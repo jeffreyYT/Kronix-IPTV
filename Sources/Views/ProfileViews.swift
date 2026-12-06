@@ -19,6 +19,7 @@ struct ProfilePickerView: View {
 
             VStack(spacing: 34) {
                 HStack {
+                    KronixWordmark(size: 26)
                     Spacer()
                     Button(editing ? "Klaar" : "Beheren") {
                         withAnimation(.spring(response: 0.35)) { editing.toggle() }

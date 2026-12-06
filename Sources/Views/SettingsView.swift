@@ -48,6 +48,19 @@ struct SettingsView: View {
                     }
                 }
 
+                Section {
+                    Toggle("18+-categorieën verbergen", isOn: Binding(
+                        get: { userData.hideAdult },
+                        set: { value in
+                            userData.hideAdult = value
+                            library.setHideAdult(value)
+                        }))
+                } header: {
+                    Text("Kinderslot")
+                } footer: {
+                    Text("Verbergt categorieën met bijvoorbeeld 'adult', 'xxx' of '18+' in de naam. Geldt per profiel, handig voor een kinderprofiel.")
+                }
+
                 Section("Afspelen") {
                     Toggle("Automatisch volgende aflevering", isOn: $userData.autoNext)
                     Picker("Standaard audio", selection: $userData.defaultAudio) {
@@ -56,17 +69,14 @@ struct SettingsView: View {
                     Picker("Standaard ondertiteling", selection: $userData.defaultSubtitle) {
                         ForEach(LanguageOption.subtitleOptions) { Text($0.label).tag($0) }
                     }
-                    VStack(alignment: .leading) {
-                        HStack {
-                            Text("Grootte ondertiteling")
-                            Spacer()
-                            Text("\(Int(userData.subtitleScale))%").foregroundStyle(.secondary)
-                        }
-                        Slider(value: $userData.subtitleScale, in: 60...200, step: 10)
-                        Text("Geldt voor .ts- en .mkv-streams; bij andere streams volgt de grootte je iOS-instellingen.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                }
+
+                Section {
+                    SubtitleStyleEditor()
+                } header: {
+                    Text("Weergave ondertitels")
+                } footer: {
+                    Text("Ook tijdens het kijken aan te passen via het ondertitelingsicoon in de speler.")
                 }
 
                 Section {
@@ -92,7 +102,7 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 } footer: {
-                    Text("Kronix IPTV door Kronix Hosting. De app bevat zelf geen zenders of content; je gebruikt je eigen playlist.")
+                    Text("Kronix IPTV door Kronix Hosting. De app bevat zelf geen zenders, films of series en verkoopt geen abonnementen; je gebruikt je eigen playlist. De app verzamelt geen persoonsgegevens: alles blijft op je eigen toestel.")
                 }
             }
             .scrollContentBackground(.hidden)

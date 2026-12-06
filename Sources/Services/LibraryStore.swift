@@ -12,6 +12,15 @@ final class LibraryStore: ObservableObject {
 
     private let defaults = UserDefaults.standard
     private let folder: URL
+    private var allEntries: [MediaEntry] = []
+    private(set) var hideAdult = false
+
+    private static let adultWords = ["adult", "xxx", "18+", "+18", "porn", "erotic", "sexy", "for adults", "volwassen"]
+
+    static func isAdult(_ group: String) -> Bool {
+        let g = group.lowercased()
+        return adultWords.contains { g.contains($0) }
+    }
 
     init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -55,20 +64,105 @@ final class LibraryStore: ObservableObject {
             if p.sourceURL != nil { refresh(p) }
             return
         }
-        isLoading = true
+        isLoading = library.isEmpty
         loadingMessage = "Playlist verwerken…"
+        let hide = hideAdult
+        let cache = cacheURL(for: p)
         DispatchQueue.global(qos: .userInitiated).async {
-            let lib = Self.parseFile(url)
+            let entries: [MediaEntry]
+            if let cached = Self.readCache(cache, source: url) {
+                entries = cached
+            } else {
+                entries = Self.parseFile(url)
+                Self.writeCache(entries, to: cache)
+            }
+            let lib = Self.build(entries, hideAdult: hide)
             DispatchQueue.main.async {
+                self.allEntries = entries
                 self.library = lib
                 self.isLoading = false
+                self.refreshIfStale(p)
             }
         }
     }
 
-    private static func parseFile(_ url: URL) -> Library {
-        guard let data = try? Data(contentsOf: url) else { return Library() }
-        return Library.build(from: M3UParser.parse(M3UParser.decode(data)))
+    /// 18+-categorieën verbergen of tonen (per profiel).
+    func setHideAdult(_ hide: Bool) {
+        guard hide != hideAdult else { return }
+        hideAdult = hide
+        guard !allEntries.isEmpty else { return }
+        let entries = allEntries
+        DispatchQueue.global(qos: .userInitiated).async {
+            let lib = Self.build(entries, hideAdult: hide)
+            DispatchQueue.main.async { self.library = lib }
+        }
+    }
+
+    private static func build(_ entries: [MediaEntry], hideAdult: Bool) -> Library {
+        Library.build(from: hideAdult ? entries.filter { !isAdult($0.group) } : entries)
+    }
+
+    private static func parseFile(_ url: URL) -> [MediaEntry] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        return M3UParser.parse(M3UParser.decode(data))
+    }
+
+    // MARK: - Snelle cache
+
+    /// Verhoog dit als de parser verandert, zodat oude caches opnieuw worden opgebouwd.
+    private static let cacheVersion = "KXC3"
+    private static let fieldSep: Character = "\u{1F}"
+    private static let recordSep: Character = "\u{1E}"
+
+    private func cacheURL(for p: Playlist) -> URL {
+        folder.appendingPathComponent("\(p.id.uuidString).cache")
+    }
+
+    /// Leest de verwerkte playlist direct in, zolang hij nieuwer is dan het M3U-bestand.
+    private static func readCache(_ cache: URL, source: URL) -> [MediaEntry]? {
+        let fm = FileManager.default
+        guard let cacheDate = (try? fm.attributesOfItem(atPath: cache.path))?[.modificationDate] as? Date,
+              let sourceDate = (try? fm.attributesOfItem(atPath: source.path))?[.modificationDate] as? Date,
+              cacheDate >= sourceDate,
+              let data = try? Data(contentsOf: cache) else { return nil }
+        let text = String(decoding: data, as: UTF8.self)
+        var records = text.split(separator: recordSep, omittingEmptySubsequences: false)
+        guard records.first.map({ String($0) }) == cacheVersion else { return nil }
+        records.removeFirst()
+        var result: [MediaEntry] = []
+        result.reserveCapacity(records.count)
+        for record in records where !record.isEmpty {
+            let f = record.split(separator: fieldSep, omittingEmptySubsequences: false).map { String($0) }
+            guard f.count == 10, let kind = ContentKind(rawValue: f[0]) else { continue }
+            func opt(_ v: String) -> String? { v.isEmpty ? nil : v }
+            result.append(MediaEntry(name: f[1], url: f[2], logo: opt(f[3]), group: f[4], kind: kind,
+                                     seriesName: opt(f[5]), seriesKey: opt(f[6]),
+                                     season: Int(f[7]), episode: Int(f[8]), episodeTitle: opt(f[9])))
+        }
+        return result
+    }
+
+    private static func writeCache(_ entries: [MediaEntry], to cache: URL) {
+        func clean(_ v: String?) -> String {
+            guard let v else { return "" }
+            return String(v.filter { $0 != fieldSep && $0 != recordSep })
+        }
+        var parts: [String] = [cacheVersion]
+        parts.reserveCapacity(entries.count + 1)
+        for e in entries {
+            parts.append([e.kind.rawValue, clean(e.name), clean(e.url), clean(e.logo), clean(e.group),
+                          clean(e.seriesName), clean(e.seriesKey), e.season.map(String.init) ?? "",
+                          e.episode.map(String.init) ?? "", clean(e.episodeTitle)].joined(separator: String(fieldSep)))
+        }
+        let text = parts.joined(separator: String(recordSep))
+        try? Data(text.utf8).write(to: cache, options: .atomic)
+    }
+
+    /// Playlist-URL's worden op de achtergrond ververst als ze ouder zijn dan 24 uur.
+    private func refreshIfStale(_ playlist: Playlist) {
+        guard playlist.sourceURL != nil else { return }
+        if let updated = playlist.lastUpdated, Date().timeIntervalSince(updated) < 24 * 3600 { return }
+        refresh(playlist, silent: true)
     }
 
     // MARK: - Toevoegen
@@ -116,9 +210,9 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    func refresh(_ playlist: Playlist) {
+    func refresh(_ playlist: Playlist, silent: Bool = false) {
         guard playlist.sourceURL != nil else { return }
-        download(playlist) { ok in
+        download(playlist, silent: silent) { ok in
             guard ok else { return }
             if let i = self.playlists.firstIndex(where: { $0.id == playlist.id }) {
                 self.playlists[i].lastUpdated = Date()
@@ -142,6 +236,7 @@ final class LibraryStore: ObservableObject {
 
     func delete(_ playlist: Playlist) {
         try? FileManager.default.removeItem(at: fileURL(for: playlist))
+        try? FileManager.default.removeItem(at: cacheURL(for: playlist))
         playlists.removeAll { $0.id == playlist.id }
         if activePlaylistID == playlist.id {
             activePlaylistID = playlists.first?.id
@@ -152,13 +247,15 @@ final class LibraryStore: ObservableObject {
 
     // MARK: - Intern
 
-    private func download(_ playlist: Playlist, completion: @escaping (Bool) -> Void) {
+    private func download(_ playlist: Playlist, silent: Bool = false, completion: @escaping (Bool) -> Void) {
         guard let s = playlist.sourceURL, let url = URL(string: s) else {
             completion(false)
             return
         }
-        isLoading = true
-        loadingMessage = "Playlist downloaden…"
+        if !silent {
+            isLoading = true
+            loadingMessage = "Playlist downloaden…"
+        }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 180)
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         let target = fileURL(for: playlist)
@@ -177,8 +274,8 @@ final class LibraryStore: ObservableObject {
                 failure = "De URL gaf geen geldige M3U-playlist terug."
             }
             DispatchQueue.main.async {
-                self.isLoading = false
-                if let failure { self.errorMessage = failure }
+                if !silent { self.isLoading = false }
+                if let failure, !silent { self.errorMessage = failure }
                 completion(failure == nil)
             }
         }.resume()

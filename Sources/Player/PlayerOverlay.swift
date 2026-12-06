@@ -374,6 +374,49 @@ struct PlayerHost: View {
                 .foregroundStyle(.white)
             }
 
+            Menu {
+                Section("Slaaptimer") {
+                    ForEach([15, 30, 45, 60, 90], id: \.self) { m in
+                        Button("\(m) minuten") { vm.setSleepTimer(minutes: m) }
+                    }
+                    if vm.entry.kind == .episode || vm.entry.kind == .movie {
+                        Button("Aan het einde") { vm.setSleepAtEpisodeEnd() }
+                    }
+                    if vm.sleepLabel != nil {
+                        Button("Uitzetten", role: .destructive) { vm.setSleepTimer(minutes: nil) }
+                    }
+                }
+                if !vm.isLive {
+                    Section("Snelheid") {
+                        ForEach([Float(0.75), 1, 1.25, 1.5, 2], id: \.self) { r in
+                            Button {
+                                vm.setRate(r)
+                            } label: {
+                                if vm.rate == r {
+                                    Label(rateLabel(r), systemImage: "checkmark")
+                                } else {
+                                    Text(rateLabel(r))
+                                }
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: vm.sleepLabel != nil ? "moon.zzz.fill" : "ellipsis")
+                        .font(.system(size: 17, weight: .semibold))
+                    if let label = vm.sleepLabel {
+                        Text(label).font(.caption.weight(.semibold))
+                    } else if vm.rate != 1 {
+                        Text(rateLabel(vm.rate)).font(.caption.weight(.semibold))
+                    }
+                }
+                .foregroundStyle(.white)
+                .frame(minWidth: 41, minHeight: 41)
+                .padding(.horizontal, (vm.sleepLabel != nil || vm.rate != 1) ? 10 : 0)
+                .background(.ultraThinMaterial, in: Capsule())
+            }
+
             if vm.supportsPiP {
                 roundButton(vm.isPiPActive ? "pip.exit" : "pip.enter") {
                     vm.togglePiP()
@@ -401,6 +444,7 @@ struct PlayerHost: View {
                 }
             }
             Button {
+                Haptics.tap()
                 vm.togglePlay()
                 scheduleHide()
             } label: {
@@ -571,6 +615,10 @@ struct PlayerHost: View {
         }
     }
 
+    private func rateLabel(_ r: Float) -> String {
+        r == 1 ? "Normaal" : String(format: "%gx", r).replacingOccurrences(of: ".", with: ",")
+    }
+
     private func format(ms: Int) -> String {
         let total = max(0, ms / 1000)
         let h = total / 3600, m = (total % 3600) / 60, s = total % 60
@@ -600,6 +648,14 @@ struct TrackSelectionSheet: View {
                     ForEach(vm.subtitleTracks) { track in
                         trackRow(track.name, selected: track.id == vm.currentSubtitle) { vm.selectSubtitle(track.id) }
                     }
+                }
+
+                Section {
+                    SubtitleStyleEditor { vm.previewSubtitleStyle() }
+                } header: {
+                    Text("Weergave ondertitels")
+                } footer: {
+                    Text("Geldt voor dit profiel en voor alles wat je hierna kijkt.")
                 }
 
                 if let season = vm.currentSeason {
@@ -632,6 +688,7 @@ struct TrackSelectionSheet: View {
         }
         .presentationDetents([.medium, .large])
         .preferredColorScheme(.dark)
+        .onDisappear { vm.commitSubtitleStyle() }
     }
 
     private func trackRow(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {

@@ -53,19 +53,20 @@ enum M3UParser {
     private static func makeEntry(info: String, url: String, extGroup: String?) -> MediaEntry {
         let (attrPart, rawTitle) = splitInfo(info)
         let attrs = attributes(in: attrPart)
-        var title = rawTitle.isEmpty ? (attrs["tvg-name"] ?? "Onbekend") : rawTitle
-        title = title.trimmingCharacters(in: .whitespaces)
+        let rawName = rawTitle.isEmpty ? (attrs["tvg-name"] ?? "Onbekend") : rawTitle
+        let tagless = DisplayName.stripTags(rawName)
+        let title = DisplayName.clean(tagless)
 
         var group = attrs["group-title"] ?? ""
         if group.isEmpty { group = extGroup ?? "" }
-        if group.isEmpty { group = "Overig" }
+        group = group.isEmpty ? "Overig" : DisplayName.cleanGroup(group)
 
         var logo = attrs["tvg-logo"]
         if logo?.isEmpty == true { logo = nil }
 
         let lowerURL = url.lowercased()
         let ext = pathExtension(of: lowerURL)
-        let ep = parseEpisode(title)
+        let ep = parseEpisode(tagless)
 
         let kind: ContentKind
         if lowerURL.contains("/series/") {
@@ -87,8 +88,8 @@ enum M3UParser {
                               seriesName: nil, seriesKey: nil, season: nil, episode: nil, episodeTitle: nil)
         }
 
-        let seriesName = (ep?.series).flatMap { $0.isEmpty ? nil : $0 } ?? title
-        let rest = ep?.rest ?? ""
+        let seriesName = DisplayName.clean((ep?.series).flatMap { $0.isEmpty ? nil : $0 } ?? title)
+        let rest = DisplayName.clean(ep?.rest ?? "")
         return MediaEntry(name: title, url: url, logo: logo, group: group, kind: .episode,
                           seriesName: seriesName, seriesKey: seriesKey(seriesName),
                           season: ep?.season ?? 1, episode: ep?.episode,
@@ -160,5 +161,56 @@ enum M3UParser {
         guard let dot = path.lastIndex(of: ".") else { return "" }
         let ext = path[path.index(after: dot)...]
         return ext.count <= 5 ? String(ext) : ""
+    }
+}
+
+/// Maakt namen van providers leesbaar: haalt tags als "NL |", "[EN]", "ALL -", "4K", "FHD:" weg
+/// en zet namen die helemaal in hoofdletters staan om naar normale schrijfwijze.
+enum DisplayName {
+    private static let tags = "NL|EN|UK|US|USA|DE|FR|ES|IT|TR|AR|PL|PT|BE|VL|NF|ALL|MULTI|VOD|SD|HD|FHD|UHD|4K|8K|HEVC|H265|AMZ|DSNP|ATV|SERIES|SERIE|MOVIES|MOVIE|FILMS|FILM"
+    private static let prefixRegex = try! NSRegularExpression(
+        pattern: "^(?:\\s*(?:[\\[\\(|]\\s*(?:\(tags))\\s*[\\]\\)|]|(?:\(tags))\\s*[|:\\-•»])\\s*[|:\\-•»]?\\s*)+")
+    private static let suffixTags = "NL|EN|DE|FR|ES|IT|TR|PL|MULTI|SD|HD|FHD|UHD|4K|HEVC"
+    private static let suffixRegex = try! NSRegularExpression(
+        pattern: "\\s*[\\[\\(|]\\s*(?:\(suffixTags))\\s*[\\]\\)|]?\\s*$")
+
+    /// Alleen tags weghalen (gebruikt vóór het herkennen van seizoen/aflevering).
+    static func stripTags(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        text = strip(prefixRegex, from: text)
+        text = strip(suffixRegex, from: text)
+        text = text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-|:•»")))
+        return text.isEmpty ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : text
+    }
+
+    static func clean(_ raw: String) -> String {
+        prettifyCaps(stripTags(raw))
+    }
+
+    static func cleanGroup(_ raw: String) -> String {
+        let cleaned = clean(raw.replacingOccurrences(of: "|", with: " ").replacingOccurrences(of: "_", with: " "))
+        let collapsed = cleaned.split(separator: " ").joined(separator: " ")
+        return collapsed.isEmpty ? raw : collapsed
+    }
+
+    private static func strip(_ regex: NSRegularExpression, from text: String) -> String {
+        let ns = text as NSString
+        return regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length), withTemplate: "")
+    }
+
+    private static let acronyms: Set<String> = ["FBI", "CSI", "NCIS", "USA", "UK", "US", "TV", "BBC", "HBO", "NBA", "NFL",
+                                                 "UFC", "MMA", "WWE", "CNN", "CIA", "SWAT", "SVU", "MTV", "NYC", "LA", "NY",
+                                                 "DC", "II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII", "NPO", "RTL", "SBS"]
+
+    /// "BREAKING BAD" → "Breaking Bad"; bekende afkortingen (FBI, CSI, NCIS) blijven in hoofdletters.
+    private static func prettifyCaps(_ text: String) -> String {
+        let letters = text.filter { $0.isLetter }
+        guard letters.count > 3, letters.allSatisfy({ !$0.isLowercase }) else { return text }
+        return text.split(separator: " ", omittingEmptySubsequences: false).map { word -> String in
+            let w = String(word)
+            let bare = w.trimmingCharacters(in: CharacterSet.letters.inverted)
+            if acronyms.contains(bare) { return w }
+            return w.prefix(1).uppercased() + w.dropFirst().lowercased()
+        }.joined(separator: " ")
     }
 }

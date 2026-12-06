@@ -36,6 +36,8 @@ protocol PlaybackEngine: AnyObject {
     func selectAudio(_ id: String)
     func selectSubtitle(_ id: String?)
     func setFill(_ fill: Bool)
+    func applySubtitleStyle(_ style: SubtitleStyle)
+    func setRate(_ rate: Float)
     func togglePiP()
     func poll()
 }
@@ -50,11 +52,25 @@ final class VLCEngine: NSObject, PlaybackEngine {
     private(set) var subtitleTracks: [PlayerTrack] = []
     var onRestoreFromPiP: (() -> Void)?
 
-    init(subtitleScale: Int) {
+    /// VLC leest de ondertitelstijl alleen bij het aanmaken; een wijziging vraagt een nieuwe engine.
+    init(style: SubtitleStyle) {
         let v = UIView()
         v.backgroundColor = .black
         view = v
-        player = VLCMediaPlayer(options: ["--sub-text-scale=\(subtitleScale)"])
+        var options = [
+            "--sub-text-scale=\(Int(style.scale))",
+            "--freetype-color=\(style.color.vlcValue)",
+            "--freetype-bold"
+        ]
+        switch style.background {
+        case .clear:
+            options.append("--freetype-outline-thickness=4")
+        case .half, .solid:
+            options.append("--freetype-outline-thickness=2")
+            options.append("--freetype-background-color=0")
+            options.append("--freetype-background-opacity=\(Int(style.background.opacity * 255))")
+        }
+        player = VLCMediaPlayer(options: options)
         super.init()
         player.drawable = v
     }
@@ -125,6 +141,10 @@ final class VLCEngine: NSObject, PlaybackEngine {
         }
     }
 
+    func applySubtitleStyle(_ style: SubtitleStyle) {}
+
+    func setRate(_ rate: Float) { player.rate = rate }
+
     func togglePiP() {}
 
     func poll() {
@@ -156,6 +176,7 @@ final class AVEngine: NSObject, PlaybackEngine, AVPictureInPictureControllerDele
     private var ended = false
     private var audibleGroup: AVMediaSelectionGroup?
     private var legibleGroup: AVMediaSelectionGroup?
+    private var style = SubtitleStyle(scale: 100, color: .white, background: .clear)
     private(set) var audioTracks: [PlayerTrack] = []
     private(set) var subtitleTracks: [PlayerTrack] = []
     var onRestoreFromPiP: (() -> Void)?
@@ -223,6 +244,7 @@ final class AVEngine: NSObject, PlaybackEngine, AVPictureInPictureControllerDele
         let asset = AVURLAsset(url: url, options: options)
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = isLocal ? 0 : 10
+        item.textStyleRules = Self.rules(for: style)
 
         if let o = endObserver { NotificationCenter.default.removeObserver(o) }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
@@ -277,6 +299,30 @@ final class AVEngine: NSObject, PlaybackEngine, AVPictureInPictureControllerDele
 
     func setFill(_ fill: Bool) {
         layerView.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+    }
+
+    func setRate(_ rate: Float) {
+        player.defaultRate = rate
+        if player.timeControlStatus == .playing { player.rate = rate }
+    }
+
+    func applySubtitleStyle(_ newStyle: SubtitleStyle) {
+        style = newStyle
+        player.currentItem?.textStyleRules = Self.rules(for: newStyle)
+    }
+
+    private static func rules(for style: SubtitleStyle) -> [AVTextStyleRule] {
+        let (r, g, b) = style.color.rgb
+        var attributes: [String: Any] = [
+            kCMTextMarkupAttribute_RelativeFontSize as String: style.scale,
+            kCMTextMarkupAttribute_ForegroundColorARGB as String: [1.0, r, g, b],
+            kCMTextMarkupAttribute_BoldStyle as String: true
+        ]
+        if style.background.opacity > 0 {
+            attributes[kCMTextMarkupAttribute_CharacterBackgroundColorARGB as String] = [style.background.opacity, 0.0, 0.0, 0.0]
+        }
+        guard let rule = AVTextStyleRule(textMarkupAttributes: attributes) else { return [] }
+        return [rule]
     }
 
     func togglePiP() {

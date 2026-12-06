@@ -62,7 +62,7 @@ struct SeriesListView: View {
                                             NavigationLink(value: item.series) {
                                                 PosterCard(title: item.series.name, imageURL: item.series.poster,
                                                            progress: userData.progress(for: item.episode.url)?.fraction,
-                                                           caption: item.episode.episodeCode)
+                                                           caption: item.episode.shortEpisodeCode)
                                                     .frame(width: 116)
                                                     .zoomSource(item.series.id, in: zoom)
                                             }
@@ -138,7 +138,7 @@ struct SeriesDetailView: View {
     @State private var season: Int
     @State private var showLanguage = false
     @State private var direction: Edge = .trailing
-    @Namespace private var seasonSpace
+    @State private var showSeasonPicker = false
 
     init(series: Series) {
         self.series = series
@@ -201,35 +201,8 @@ struct SeriesDetailView: View {
                 }
                 .padding(.horizontal)
 
-                if series.seasonNumbers.count > 1 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(series.seasonNumbers, id: \.self) { number in
-                                Button {
-                                    direction = number > season ? .trailing : .leading
-                                    withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { season = number }
-                                } label: {
-                                    Text(Series.seasonTitle(number))
-                                        .font(.subheadline.weight(.semibold))
-                                        .padding(.horizontal, 16)
-                                        .padding(.vertical, 9)
-                                        .background {
-                                            if season == number {
-                                                Capsule()
-                                                    .fill(Theme.gradient)
-                                                    .matchedGeometryEffect(id: "season", in: seasonSpace)
-                                            } else {
-                                                Capsule().fill(Theme.card)
-                                            }
-                                        }
-                                        .foregroundStyle(.white)
-                                }
-                                .buttonStyle(PressableStyle(scale: 0.95))
-                            }
-                        }
-                        .padding(.horizontal)
-                    }
-                }
+                seasonBar
+                    .padding(.horizontal)
 
                 languageRow
                     .padding(.horizontal)
@@ -262,6 +235,53 @@ struct SeriesDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showLanguage) {
             SeasonLanguageSheet(series: series, season: season)
+        }
+        .overlay {
+            if showSeasonPicker {
+                SeasonPickerOverlay(series: series, selected: season) { picked in
+                    if let picked, picked != season {
+                        direction = picked > season ? .trailing : .leading
+                        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { season = picked }
+                    }
+                    withAnimation(.easeInOut(duration: 0.25)) { showSeasonPicker = false }
+                }
+                .transition(.opacity)
+            }
+        }
+        .toolbar(showSeasonPicker ? .hidden : .visible, for: .navigationBar)
+        .toolbar(showSeasonPicker ? .hidden : .visible, for: .tabBar)
+    }
+
+    /// Grote, duidelijke seizoensknop (zoals bij Netflix) met het aantal afleveringen ernaast.
+    private var seasonBar: some View {
+        HStack(spacing: 12) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.25)) { showSeasonPicker = true }
+            } label: {
+                HStack(spacing: 10) {
+                    Text(Series.seasonTitle(season))
+                        .font(.title3.weight(.bold))
+                        .contentTransition(.opacity)
+                    if series.seasonNumbers.count > 1 {
+                        Image(systemName: "chevron.down")
+                            .font(.subheadline.weight(.bold))
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 11)
+                .background(Theme.card, in: Capsule())
+                .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1))
+            }
+            .buttonStyle(PressableStyle())
+            .disabled(series.seasonNumbers.count <= 1)
+
+            Spacer()
+
+            Text(episodes.count == 1 ? "1 aflevering" : "\(episodes.count) afleveringen")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .contentTransition(.numericText())
         }
     }
 
@@ -358,6 +378,7 @@ struct EpisodeRow: View {
                 HStack(spacing: 6) {
                     Text(episode.episodeLabel)
                         .font(.subheadline.weight(.bold))
+                        .lineLimit(1)
                     if progress?.isWatched == true {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.caption)
@@ -460,5 +481,77 @@ struct SeasonLanguageSheet: View {
         }
         .presentationDetents([.medium, .large])
         .preferredColorScheme(.dark)
+    }
+}
+
+/// Volledig scherm seizoenskiezer: grote, goed leesbare namen.
+struct SeasonPickerOverlay: View {
+    let series: Series
+    let selected: Int
+    let onClose: (Int?) -> Void
+    @State private var appeared = false
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(Color.black.opacity(0.6))
+                .ignoresSafeArea()
+                .onTapGesture { onClose(nil) }
+
+            ScrollViewReader { proxy in
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 6) {
+                        Spacer(minLength: 120)
+                        ForEach(Array(series.seasonNumbers.enumerated()), id: \.element) { index, number in
+                            let isSelected = number == selected
+                            let count = series.episodes(in: number).count
+                            Button {
+                                onClose(number)
+                            } label: {
+                                VStack(spacing: 2) {
+                                    Text(Series.seasonTitle(number))
+                                        .font(.system(size: isSelected ? 30 : 24, weight: isSelected ? .heavy : .semibold))
+                                        .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.6))
+                                    Text(count == 1 ? "1 aflevering" : "\(count) afleveringen")
+                                        .font(.caption)
+                                        .foregroundStyle(.white.opacity(isSelected ? 0.8 : 0.45))
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressableStyle(scale: 0.96))
+                            .id(number)
+                            .opacity(appeared ? 1 : 0)
+                            .offset(y: appeared ? 0 : 16)
+                            .animation(.spring(response: 0.45, dampingFraction: 0.8).delay(Double(min(index, 12)) * 0.03),
+                                       value: appeared)
+                        }
+                        Spacer(minLength: 160)
+                    }
+                }
+                .onAppear {
+                    proxy.scrollTo(selected, anchor: .center)
+                    appeared = true
+                }
+            }
+
+            VStack {
+                Spacer()
+                Button {
+                    onClose(nil)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(.black)
+                        .frame(width: 60, height: 60)
+                        .background(Color.white, in: Circle())
+                        .shadow(radius: 10)
+                }
+                .buttonStyle(PressableStyle())
+                .padding(.bottom, 30)
+            }
+        }
     }
 }

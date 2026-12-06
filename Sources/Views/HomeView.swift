@@ -125,10 +125,7 @@ struct HomeView: View {
             .background(Theme.background.ignoresSafeArea())
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Text("KRONIX")
-                        .font(.system(size: 22, weight: .black, design: .rounded))
-                        .foregroundStyle(Theme.gradient)
-                        .tracking(2)
+                    KronixToolbarLogo()
                 }
                 ToolbarItem(placement: .navigationBarTrailing) { ProfileToolbarButton() }
             }
@@ -176,7 +173,7 @@ struct HomeRow: View {
         case .series(let s):
             NavigationLink(value: s) {
                 PosterCard(title: s.name, imageURL: s.poster,
-                           caption: showProgress ? SeriesDetailView.nextUp(in: s, userData: userData)?.entry.episodeCode : nil)
+                           caption: showProgress ? SeriesDetailView.nextUp(in: s, userData: userData)?.entry.shortEpisodeCode : nil)
                     .frame(width: 116)
                     .zoomSource(item.id, in: zoom)
             }

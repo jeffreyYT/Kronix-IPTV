@@ -11,6 +11,14 @@ final class UserDataStore: ObservableObject {
     @Published var defaultAudio: LanguageOption = .automatic { didSet { save(defaultAudio.rawValue, Keys.audio) } }
     @Published var defaultSubtitle: LanguageOption = .automatic { didSet { save(defaultSubtitle.rawValue, Keys.subtitle) } }
     @Published var subtitleScale: Double = 100 { didSet { save(subtitleScale, Keys.subScale) } }
+    @Published var subtitleColor: SubtitleColor = .white { didSet { save(subtitleColor.rawValue, Keys.subColor) } }
+    @Published var subtitleBackground: SubtitleBackground = .clear { didSet { save(subtitleBackground.rawValue, Keys.subBackground) } }
+
+    @Published var hideAdult = false { didSet { save(hideAdult, Keys.hideAdult) } }
+
+    var subtitleStyle: SubtitleStyle {
+        SubtitleStyle(scale: subtitleScale, color: subtitleColor, background: subtitleBackground)
+    }
 
     private enum Keys {
         static let favorites = "favorites"
@@ -19,6 +27,9 @@ final class UserDataStore: ObservableObject {
         static let audio = "defaultAudio"
         static let subtitle = "defaultSubtitle"
         static let subScale = "subtitleScale"
+        static let subColor = "subtitleColor"
+        static let subBackground = "subtitleBackground"
+        static let hideAdult = "hideAdult"
     }
 
     private let defaults = UserDefaults.standard
@@ -55,10 +66,14 @@ final class UserDataStore: ObservableObject {
         defaultSubtitle = LanguageOption(rawValue: defaults.string(forKey: key(Keys.subtitle)) ?? "") ?? .automatic
         let scale = defaults.double(forKey: key(Keys.subScale))
         subtitleScale = scale > 0 ? scale : 100
+        subtitleColor = SubtitleColor(rawValue: defaults.string(forKey: key(Keys.subColor)) ?? "") ?? .white
+        subtitleBackground = SubtitleBackground(rawValue: defaults.string(forKey: key(Keys.subBackground)) ?? "") ?? .clear
+        hideAdult = defaults.object(forKey: key(Keys.hideAdult)) as? Bool ?? false
     }
 
     func deleteData(forProfile id: String) {
-        for k in [Keys.favorites, Keys.seasonPrefs, Keys.autoNext, Keys.audio, Keys.subtitle, Keys.subScale] {
+        for k in [Keys.favorites, Keys.seasonPrefs, Keys.autoNext, Keys.audio, Keys.subtitle, Keys.subScale,
+                  Keys.subColor, Keys.subBackground, Keys.hideAdult] {
             defaults.removeObject(forKey: "\(k).\(id)")
         }
         try? FileManager.default.removeItem(at: support.appendingPathComponent("progress.\(id).json"))
@@ -148,6 +163,9 @@ final class ProfileStore: ObservableObject {
     @Published var showPicker = false
     @Published var showSettings = false
 
+    /// Wordt aangeroepen na het wisselen van profiel (bijv. om 18+-filter toe te passen).
+    var onProfileChanged: (() -> Void)?
+
     private let userData: UserDataStore
     private let defaults = UserDefaults.standard
 
@@ -184,6 +202,7 @@ final class ProfileStore: ObservableObject {
         activeID = profile.id
         defaults.set(profile.id.uuidString, forKey: "activeProfile")
         userData.switchProfile(profile.id.uuidString)
+        onProfileChanged?()
     }
 
     func add(name: String, emoji: String, colorIndex: Int) -> Profile {

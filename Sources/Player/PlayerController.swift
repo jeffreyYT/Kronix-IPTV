@@ -18,6 +18,9 @@ final class PlayerController: ObservableObject {
     @Published private(set) var finished = false
     @Published private(set) var isOffline = false
     @Published private(set) var isPiPActive = false
+    @Published private(set) var rate: Float = 1
+    @Published private(set) var sleepEndsAt: Date?
+    @Published private(set) var sleepAtEpisodeEnd = false
     @Published var isFill = false {
         didSet { engine.setFill(isFill) }
     }
@@ -45,6 +48,10 @@ final class PlayerController: ObservableObject {
     private var endHandled = false
     private var usedFallback = false
     private var remoteTargets: [Any] = []
+    private var appliedStyle: SubtitleStyle?
+    private var pendingSeekMs: Int?
+    private var pendingAudio: String?
+    private var pendingSubtitle: String??
 
     init(entry: MediaEntry, library: LibraryStore, userData: UserDataStore, downloads: DownloadManager) {
         self.entry = entry
@@ -109,6 +116,9 @@ final class PlayerController: ObservableObject {
         userChoseSubtitle = false
         endHandled = false
         usedFallback = false
+        pendingSeekMs = nil
+        pendingAudio = nil
+        pendingSubtitle = nil
         playingSince = nil
         audioTracks = []
         subtitleTracks = []
@@ -165,6 +175,31 @@ final class PlayerController: ObservableObject {
 
     func togglePiP() { engine.togglePiP() }
 
+    // MARK: - Snelheid & slaaptimer
+
+    func setRate(_ newRate: Float) {
+        rate = newRate
+        engine.setRate(newRate)
+    }
+
+    /// Slaaptimer in minuten; nil zet hem uit.
+    func setSleepTimer(minutes: Int?) {
+        sleepAtEpisodeEnd = false
+        sleepEndsAt = minutes.map { Date().addingTimeInterval(TimeInterval($0 * 60)) }
+    }
+
+    func setSleepAtEpisodeEnd() {
+        sleepEndsAt = nil
+        sleepAtEpisodeEnd = true
+    }
+
+    var sleepLabel: String? {
+        if sleepAtEpisodeEnd { return "Einde aflevering" }
+        guard let end = sleepEndsAt else { return nil }
+        let minutes = max(1, Int(ceil(end.timeIntervalSinceNow / 60)))
+        return "\(minutes) min"
+    }
+
     func playNext() {
         guard let next = nextEpisode else { return }
         markWatched()
@@ -207,13 +242,80 @@ final class PlayerController: ObservableObject {
            let hls = URL(string: String(s.dropLast(3)) + ".m3u8") {
             return (AVEngine(), hls)
         }
-        return (VLCEngine(subtitleScale: Int(userData.subtitleScale)), url)
+        return (VLCEngine(style: userData.subtitleStyle), url)
     }
 
     private func install(_ newEngine: PlaybackEngine) {
         newEngine.onRestoreFromPiP = onRestoreFromPiP
         newEngine.setFill(isFill)
+        if rate != 1 { newEngine.setRate(rate) }
+        let style = userData.subtitleStyle
+        newEngine.applySubtitleStyle(style)
+        appliedStyle = style
         engine = newEngine
+    }
+
+    // MARK: - Ondertitelstijl
+
+    /// Direct zichtbaar maken (Apple-speler past het live toe).
+    func previewSubtitleStyle() {
+        guard engine is AVEngine else { return }
+        let style = userData.subtitleStyle
+        engine.applySubtitleStyle(style)
+        appliedStyle = style
+    }
+
+    /// Bij VLC moet de stream opnieuw geopend worden; positie en sporen blijven behouden.
+    func commitSubtitleStyle() {
+        let style = userData.subtitleStyle
+        guard style != appliedStyle else { return }
+        guard engine is VLCEngine else {
+            previewSubtitleStyle()
+            return
+        }
+        let local = downloads.localURL(for: entry)
+        guard let url = local ?? URL(string: entry.url) else { return }
+        let keepTime = timeMs
+        let keepAudio = currentAudio
+        let keepSubtitle = currentSubtitle
+        engine.stop()
+        let vlc = VLCEngine(style: style)
+        install(vlc)
+        vlc.load(url: url, isLocal: local != nil)
+        hasPlayed = false
+        playingSince = nil
+        openedAt = Date()
+        didResume = true
+        userChoseAudio = true
+        userChoseSubtitle = true
+        usedFallback = true
+        isBuffering = true
+        pendingSeekMs = isLive ? nil : keepTime
+        pendingAudio = keepAudio
+        pendingSubtitle = .some(keepSubtitle)
+    }
+
+    private func applyPending() {
+        guard hasPlayed else { return }
+        if let ms = pendingSeekMs, durationMs > 0 {
+            engine.seek(toMs: ms)
+            pendingSeekMs = nil
+        }
+        if let a = pendingAudio, audioTracks.contains(where: { $0.id == a }) {
+            engine.selectAudio(a)
+            pendingAudio = nil
+        }
+        if let wanted = pendingSubtitle {
+            if let id = wanted {
+                if subtitleTracks.contains(where: { $0.id == id }) {
+                    engine.selectSubtitle(id)
+                    pendingSubtitle = nil
+                }
+            } else {
+                engine.selectSubtitle(nil)
+                pendingSubtitle = nil
+            }
+        }
     }
 
     /// Valt terug op VLC als de Apple-speler de stream niet trekt.
@@ -223,7 +325,7 @@ final class PlayerController: ObservableObject {
         engine.stop()
         let local = downloads.localURL(for: entry)
         guard let url = local ?? URL(string: entry.url) else { return false }
-        let vlc = VLCEngine(subtitleScale: Int(userData.subtitleScale))
+        let vlc = VLCEngine(style: userData.subtitleStyle)
         install(vlc)
         vlc.load(url: url, isLocal: local != nil)
         openedAt = Date()
@@ -271,12 +373,19 @@ final class PlayerController: ObservableObject {
         }
 
         readTracks()
+        applyPending()
         applyPreferences()
         resumeIfNeeded()
 
         if hasPlayed && state == .ended && !endHandled {
             endHandled = true
             handleEnded()
+        }
+
+        if let end = sleepEndsAt, Date() >= end {
+            sleepEndsAt = nil
+            engine.pause()
+            updateNowPlaying()
         }
 
         if playing && Date().timeIntervalSince(lastSave) > 5 { saveProgress() }
@@ -348,6 +457,11 @@ final class PlayerController: ObservableObject {
             return
         }
         markWatched()
+        if sleepAtEpisodeEnd {
+            sleepAtEpisodeEnd = false
+            engine.pause()
+            return
+        }
         if entry.kind == .episode, userData.autoNext, nextEpisode != nil {
             countdown = 5
             countdownTimer?.invalidate()

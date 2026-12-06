@@ -19,11 +19,21 @@ struct MediaEntry: Identifiable, Hashable, Codable {
 
     var episodeLabel: String {
         if let e = episode { return "Aflevering \(e)" }
-        return name
+        return episodeTitle ?? name
     }
 
+    /// Leesbaar, bijv. "Seizoen 2 · Aflevering 5".
     var episodeCode: String {
-        "S\(season ?? 1) · A\(episode ?? 0)"
+        let seasonText = Series.seasonTitle(season ?? 1)
+        guard let e = episode else { return seasonText }
+        return "\(seasonText) · Aflevering \(e)"
+    }
+
+    /// Korte variant voor kleine plekken, bijv. "Afl. 5 · Seizoen 2".
+    var shortEpisodeCode: String {
+        let seasonText = Series.seasonTitle(season ?? 1)
+        guard let e = episode else { return seasonText }
+        return "Afl. \(e) · \(seasonText)"
     }
 
     /// Titel zoals getoond in de speler
@@ -34,7 +44,7 @@ struct MediaEntry: Identifiable, Hashable, Codable {
     var playerSubtitle: String? {
         guard kind == .episode else { return nil }
         var text = episodeCode
-        if let t = episodeTitle, !t.isEmpty { text += " – \(t)" }
+        if let t = episodeTitle, !t.isEmpty { text += " · \(t)" }
         return text
     }
 }
@@ -226,4 +236,66 @@ struct Profile: Identifiable, Codable, Hashable {
     var colorIndex: Int
 
     static let emojis = ["😎", "🦊", "🐼", "🦁", "🐸", "🐙", "🚀", "🎮", "⚽️", "🎬", "👾", "🌟", "🐶", "🐱", "🦄", "🍿"]
+}
+
+// MARK: - Ondertitelstijl
+
+enum SubtitleColor: String, Codable, CaseIterable, Identifiable {
+    case white, yellow, cyan, green, pink
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .white: return "Wit"
+        case .yellow: return "Geel"
+        case .cyan: return "Lichtblauw"
+        case .green: return "Groen"
+        case .pink: return "Roze"
+        }
+    }
+
+    var rgb: (Double, Double, Double) {
+        switch self {
+        case .white: return (1, 1, 1)
+        case .yellow: return (1, 0.86, 0.1)
+        case .cyan: return (0.35, 0.9, 1)
+        case .green: return (0.45, 1, 0.45)
+        case .pink: return (1, 0.55, 0.85)
+        }
+    }
+
+    /// Kleur als geheel getal 0xRRGGBB, zoals VLC het wil.
+    var vlcValue: Int {
+        let (r, g, b) = rgb
+        return (Int(r * 255) << 16) | (Int(g * 255) << 8) | Int(b * 255)
+    }
+}
+
+enum SubtitleBackground: String, Codable, CaseIterable, Identifiable {
+    case clear, half, solid
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .clear: return "Geen"
+        case .half: return "Half"
+        case .solid: return "Zwart"
+        }
+    }
+
+    var opacity: Double {
+        switch self {
+        case .clear: return 0
+        case .half: return 0.5
+        case .solid: return 0.9
+        }
+    }
+}
+
+struct SubtitleStyle: Equatable {
+    var scale: Double
+    var color: SubtitleColor
+    var background: SubtitleBackground
 }
