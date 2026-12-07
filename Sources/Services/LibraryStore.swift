@@ -116,7 +116,7 @@ final class LibraryStore: ObservableObject {
     // MARK: - Snelle cache
 
     /// Verhoog dit als de parser verandert, zodat oude caches opnieuw worden opgebouwd.
-    private static let cacheVersion = "KXC5"
+    private static let cacheVersion = "KXC6"
     private static let fieldSep: Character = "\u{1F}"
     private static let recordSep: Character = "\u{1E}"
 

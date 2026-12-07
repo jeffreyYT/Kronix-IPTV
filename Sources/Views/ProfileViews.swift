@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 /// "Wie kijkt er?" – profielkiezer zoals bij Netflix.
 struct ProfilePickerView: View {
@@ -127,11 +128,32 @@ struct ProfilePickerView: View {
 
     private func choose(_ profile: Profile) {
         Haptics.press()
+        ClickSound.play()
         chosen = profile.id
+        let atLaunch = profiles.launchPick
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
             profiles.select(profile)
+            if atLaunch {
+                profiles.launchPick = false
+                profiles.playIntro = UserDefaults.standard.object(forKey: "introEnabled") as? Bool ?? true
+            }
             withAnimation(.easeInOut(duration: 0.35)) { profiles.showPicker = false }
         }
+    }
+}
+
+/// Korte "klik" bij het kiezen van een profiel.
+enum ClickSound {
+    private static var player: AVAudioPlayer?
+
+    static func play() {
+        guard UserDefaults.standard.object(forKey: "introSound") as? Bool ?? true,
+              let url = Bundle.main.url(forResource: "click", withExtension: "m4a"),
+              let p = try? AVAudioPlayer(contentsOf: url) else { return }
+        p.volume = 0.8
+        p.prepareToPlay()
+        p.play()
+        player = p
     }
 }
 

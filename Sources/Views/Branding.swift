@@ -281,6 +281,14 @@ struct SplashView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
+            MatrixRain()
+                .opacity(fadeOut ? 0 : 0.55)
+                .ignoresSafeArea()
+
+            RadialGradient(colors: [Color.black.opacity(0.85), Color.black.opacity(0.4), .clear],
+                           center: .center, startRadius: 0, endRadius: 230)
+                .ignoresSafeArea()
+
             RadialGradient(colors: [Theme.accent.opacity(bloom ? 0.20 : 0), .clear],
                            center: .center, startRadius: 0, endRadius: 380)
                 .scaleEffect(bloom ? 1.15 : 0.8)
@@ -308,8 +316,6 @@ struct SplashView: View {
                         }
                 }
                 .frame(width: 136, height: 136)
-                .rotation3DEffect(.degrees(settled ? 0 : 32), axis: (x: 1, y: -0.35, z: 0), perspective: 0.55)
-                .scaleEffect(settled ? 1 : 0.86)
 
                 VStack(spacing: 12) {
                     Text("KRONIX")
@@ -332,9 +338,7 @@ struct SplashView: View {
                         .opacity(lineIn ? 1 : 0)
                 }
             }
-            .scaleEffect(exit ? 1.07 : 1)
             .opacity(exit ? 0 : 1)
-            .blur(radius: exit ? 10 : 0)
         }
         .opacity(fadeOut ? 0 : 1)
         .contentShape(Rectangle())
@@ -357,8 +361,10 @@ struct SplashView: View {
         after(1.05) { withAnimation(.easeInOut(duration: 1.1)) { shine = true } }
         after(1.15) { withAnimation(smooth(1.0)) { wordIn = true } }
         after(1.4) { withAnimation(smooth(0.9)) { lineIn = true } }
-        after(2.45) { withAnimation(.easeIn(duration: 0.5)) { exit = true } }
-        after(2.9) { finish(skipped: false) }
+        after(2.3) { shine = false }
+        after(2.35) { withAnimation(.easeInOut(duration: 1.0)) { shine = true } }
+        after(3.5) { withAnimation(.easeIn(duration: 0.5)) { exit = true } }
+        after(3.95) { finish(skipped: false) }
     }
 
     private func finish(skipped: Bool) {
@@ -379,7 +385,7 @@ struct SplashView: View {
         guard UserDefaults.standard.object(forKey: "introSound") as? Bool ?? true,
               let url = Bundle.main.url(forResource: "intro", withExtension: "m4a"),
               let player = try? AVAudioPlayer(contentsOf: url) else { return }
-        player.volume = 0.85
+        player.volume = 0.5
         player.prepareToPlay()
         player.play()
         sound = player
@@ -487,5 +493,55 @@ struct SubtitleStyleEditor: View {
         }
         .buttonStyle(PressableStyle())
         .foregroundStyle(.white)
+    }
+}
+
+
+// MARK: - Blauwe "Matrix"-regen achter de intro
+
+struct MatrixRain: View {
+    private struct Column {
+        let x: CGFloat
+        let speed: Double
+        let offset: Double
+        let length: Int
+        let seed: Int
+    }
+    private static let glyphs = Array("01KXアイウエオカキクケコサシスセソ0123456789")
+    @State private var columns: [Column] = []
+    @State private var start = Date()
+
+    var body: some View {
+        GeometryReader { geo in
+            TimelineView(.animation) { timeline in
+                Canvas { ctx, size in
+                    let t = timeline.date.timeIntervalSince(start)
+                    let cell: CGFloat = 16
+                    let rows = Int(size.height / cell) + 1
+                    for c in columns {
+                        let head = Int((t * c.speed + c.offset).truncatingRemainder(dividingBy: Double(rows + c.length)))
+                        for k in 0..<c.length {
+                            let row = head - k
+                            guard row >= 0 && row < rows else { continue }
+                            let g = MatrixRain.glyphs[abs(c.seed &+ row &* 31 &+ Int(t * 6) * (k == 0 ? 1 : 0)) % MatrixRain.glyphs.count]
+                            let alpha = k == 0 ? 1.0 : max(0, 0.8 - Double(k) / Double(c.length))
+                            let color = k == 0 ? Color(red: 0.75, green: 0.88, blue: 1) : Theme.accent2
+                            ctx.draw(Text(String(g)).font(.system(size: 13, weight: .medium, design: .monospaced))
+                                        .foregroundColor(color.opacity(alpha)),
+                                     at: CGPoint(x: c.x, y: CGFloat(row) * cell))
+                        }
+                    }
+                }
+            }
+            .onAppear {
+                guard columns.isEmpty else { return }
+                let count = Int(geo.size.width / 16)
+                columns = (0..<count).map { i in
+                    Column(x: CGFloat(i) * 16 + 8, speed: Double.random(in: 8...20),
+                           offset: Double.random(in: 0...60), length: Int.random(in: 6...18), seed: Int.random(in: 0...999))
+                }
+            }
+        }
+        .allowsHitTesting(false)
     }
 }

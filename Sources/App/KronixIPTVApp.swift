@@ -97,7 +97,7 @@ struct RootView: View {
     @EnvironmentObject private var profiles: ProfileStore
     @EnvironmentObject private var downloadIndex: DownloadIndex
     @State private var tab = 0
-    @State private var showSplash = UserDefaults.standard.object(forKey: "introEnabled") as? Bool ?? true
+    private var showSplash: Bool { profiles.playIntro }
 
     var body: some View {
         ZStack {
@@ -142,14 +142,14 @@ struct RootView: View {
                 .zIndex(9)
             }
 
-            if library.isLoading && !showSplash {
+            if library.isLoading && !showSplash && !profiles.showPicker {
                 LoadingOverlay(message: library.loadingMessage)
                     .transition(.opacity)
                     .zIndex(11)
             }
 
             if showSplash {
-                SplashView { showSplash = false }
+                SplashView { profiles.playIntro = false }
                     .zIndex(20)
             }
         }

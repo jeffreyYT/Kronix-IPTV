@@ -31,7 +31,49 @@ struct HomeView: View {
     @EnvironmentObject private var userData: UserDataStore
     @EnvironmentObject private var playback: PlaybackCoordinator
     @EnvironmentObject private var downloadIndex: DownloadIndex
+    @EnvironmentObject private var profiles: ProfileStore
     @Namespace private var zoom
+
+    /// Top 10 vandaag: de nieuwste titels met poster, films en series door elkaar.
+    private var topTen: [HomeItem] {
+        let lib = library.library
+        let movies = lib.movies.lazy.filter { $0.logo != nil }.prefix(6).map { HomeItem.movie($0) }
+        let series = lib.series.lazy.filter { $0.poster != nil && !$0.isCollection }.prefix(6).map { HomeItem.series($0) }
+        var out: [HomeItem] = []
+        var mi = movies.makeIterator(), si = series.makeIterator()
+        while out.count < 10 {
+            var added = false
+            if let m = mi.next() { out.append(m); added = true }
+            if out.count < 10, let s = si.next() { out.append(s); added = true }
+            if !added { break }
+        }
+        return out
+    }
+
+    /// "Omdat je … keek": meer uit dezelfde categorie als het laatst bekeken item.
+    private var becauseYouWatched: (title: String, items: [HomeItem])? {
+        let lib = library.library
+        guard let last = userData.progress.max(by: { $0.value.updated < $1.value.updated }),
+              let e = lib.byURL[last.key] else { return nil }
+        if e.kind == .movie {
+            let items = (lib.moviesByGroup[e.group] ?? []).filter { $0.url != e.url }.prefix(20).map { HomeItem.movie($0) }
+            return items.count >= 3 ? (e.name, items) : nil
+        }
+        guard e.kind == .episode, let key = e.seriesKey, let s = lib.seriesByKey[key] else { return nil }
+        let items = (lib.seriesByGroup[s.group] ?? []).filter { $0.id != s.id }.prefix(20).map { HomeItem.series($0) }
+        return items.count >= 3 ? (s.name, items) : nil
+    }
+
+    private func removeFromContinue(_ item: HomeItem) {
+        withAnimation(kronixSpring) {
+            switch item {
+            case .movie(let m):
+                userData.removeFromContinue([m.url])
+            case .series(let s):
+                userData.removeFromContinue(s.allEpisodes.map(\.url))
+            }
+        }
+    }
 
     private var heroItems: [HomeItem] {
         let lib = library.library
@@ -102,7 +144,17 @@ struct HomeView: View {
 
                             let cont = continueItems
                             if !cont.isEmpty {
-                                HomeRow(title: "Verder kijken", items: cont, zoom: zoom, showProgress: true)
+                                HomeRow(title: "Verder kijken voor \(profiles.active?.name ?? "jou")", items: cont, zoom: zoom,
+                                        showProgress: true, onRemove: removeFromContinue)
+                            }
+
+                            let top = topTen
+                            if top.count >= 5 {
+                                TopTenRow(items: top, zoom: zoom)
+                            }
+
+                            if let because = becauseYouWatched {
+                                HomeRow(title: "Omdat je \(because.title) keek", items: because.items, zoom: zoom)
                             }
 
                             if !library.library.movies.isEmpty {
@@ -158,6 +210,7 @@ struct HomeRow: View {
     let items: [HomeItem]
     let zoom: Namespace.ID
     var showProgress = false
+    var onRemove: ((HomeItem) -> Void)? = nil
     @EnvironmentObject private var userData: UserDataStore
     @EnvironmentObject private var downloadIndex: DownloadIndex
 
@@ -167,7 +220,16 @@ struct HomeRow: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 12) {
                     ForEach(items) { item in
-                        link(for: item)
+                        if let onRemove {
+                            link(for: item)
+                                .contextMenu {
+                                    Button(role: .destructive) { onRemove(item) } label: {
+                                        Label("Verwijderen uit rij", systemImage: "xmark.circle")
+                                    }
+                                }
+                        } else {
+                            link(for: item)
+                        }
                     }
                 }
                 .padding(.horizontal)
@@ -192,6 +254,57 @@ struct HomeRow: View {
                 PosterCard(title: s.name, imageURL: s.poster,
                            caption: showProgress ? SeriesDetailView.nextUp(in: s, userData: userData)?.entry.shortEpisodeCode : nil)
                     .frame(width: 116)
+                    .zoomSource(item.id, in: zoom)
+            }
+            .buttonStyle(PressableStyle())
+        }
+    }
+}
+
+/// Netflix-achtige Top 10 met grote cijfers naast de posters.
+struct TopTenRow: View {
+    let items: [HomeItem]
+    let zoom: Namespace.ID
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Top 10 vandaag")
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .bottom, spacing: 6) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        HStack(alignment: .bottom, spacing: -14) {
+                            Text("\(index + 1)")
+                                .font(.system(size: 118, weight: .black))
+                                .tracking(-6)
+                                .foregroundStyle(LinearGradient(colors: [Theme.accent2.opacity(0.95), Theme.accent.opacity(0.25)],
+                                                                startPoint: .top, endPoint: .bottom))
+                                .shadow(color: .black.opacity(0.6), radius: 4, x: 3, y: 0)
+                                .frame(width: index == 9 ? 118 : 70, alignment: .trailing)
+                                .offset(y: 16)
+                            link(item)
+                                .zIndex(1)
+                        }
+                    }
+                }
+                .padding(.horizontal)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func link(_ item: HomeItem) -> some View {
+        switch item {
+        case .movie(let m):
+            NavigationLink(value: m) {
+                PosterCard(title: m.name, imageURL: m.logo)
+                    .frame(width: 104)
+                    .zoomSource(item.id, in: zoom)
+            }
+            .buttonStyle(PressableStyle())
+        case .series(let s):
+            NavigationLink(value: s) {
+                PosterCard(title: s.name, imageURL: s.poster)
+                    .frame(width: 104)
                     .zoomSource(item.id, in: zoom)
             }
             .buttonStyle(PressableStyle())

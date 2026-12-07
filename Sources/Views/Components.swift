@@ -673,3 +673,28 @@ extension Int64 {
         ByteCountFormatter.string(fromByteCount: self, countStyle: .file)
     }
 }
+
+
+// MARK: - Trailer
+
+/// Opent de trailer op YouTube (app of Safari) via een zoekopdracht op de titel.
+struct TrailerButton: View {
+    let title: String
+
+    var body: some View {
+        Button {
+            Haptics.tap()
+            let clean = Library.withoutYear(title)
+            let year = SortInfo.year(title).map { " \($0)" } ?? ""
+            let q = (clean + year + " trailer").addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+            if let app = URL(string: "youtube://results?search_query=" + q), UIApplication.shared.canOpenURL(app) {
+                UIApplication.shared.open(app)
+            } else if let web = URL(string: "https://m.youtube.com/results?search_query=" + q) {
+                UIApplication.shared.open(web)
+            }
+        } label: {
+            Label("Trailer bekijken", systemImage: "play.rectangle")
+        }
+        .buttonStyle(SecondaryButtonStyle())
+    }
+}

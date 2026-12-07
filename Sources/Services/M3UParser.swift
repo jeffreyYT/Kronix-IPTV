@@ -143,16 +143,47 @@ enum M3UParser {
         }
 
         guard kind == .episode else {
-            return MediaEntry(name: title, url: url, logo: logo, group: group, kind: kind,
+            var name = title
+            // "Until Dawn - 2025" → "Until Dawn (2025)"
+            if kind == .movie, let m = dashYear.firstMatch(in: title, range: NSRange(location: 0, length: (title as NSString).length)) {
+                let ns = title as NSString
+                name = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces) + " (" + ns.substring(with: m.range(at: 2)) + ")"
+            }
+            return MediaEntry(name: name, url: url, logo: logo, group: group, kind: kind,
                               seriesName: nil, seriesKey: nil, season: nil, episode: nil, episodeTitle: nil)
         }
 
-        let seriesName = DisplayName.clean((ep?.series).flatMap { $0.isEmpty ? nil : $0 } ?? title)
+        let seriesName = DisplayName.clean(cleanSeriesTitle((ep?.series).flatMap { $0.isEmpty ? nil : $0 } ?? title))
         let rest = DisplayName.clean(ep?.rest ?? "")
         return MediaEntry(name: title, url: url, logo: logo, group: group, kind: .episode,
                           seriesName: seriesName, seriesKey: seriesKey(seriesName),
                           season: ep?.season ?? 1, episode: ep?.episode,
                           episodeTitle: rest.isEmpty ? nil : rest)
+    }
+
+    private static let dashYear = try! NSRegularExpression(pattern: "^(.+?)\\s+[-–]\\s+((?:19|20)\\d{2})$")
+    private static let bracketTag = try! NSRegularExpression(pattern: "\\[[^\\]]{1,8}\\]|\\(\\+\\)")
+    private static let seasonToken = try! NSRegularExpression(pattern: "(?i)\\b(?:s\\d{1,3}|seizoen\\s*\\d{1,3}|season\\s*\\d{1,3}|staffel\\s*\\d{1,3}|sezon\\s*\\d{1,3})\\b")
+
+    /// Haalt seizoensaanduidingen en herhalingen uit een serienaam, zodat alle seizoenen samen één serie vormen.
+    /// "Ik mis je (2024) S11 [NL] Ik mis je (2024)" → "Ik mis je (2024)".
+    static func cleanSeriesTitle(_ s: String) -> String {
+        var t = s
+        for re in [bracketTag, seasonToken] {
+            t = re.stringByReplacingMatches(in: t, range: NSRange(location: 0, length: (t as NSString).length), withTemplate: " ")
+        }
+        var words = t.split(separator: " ").map(String.init)
+        var k = words.count / 2
+        while k >= 1 {
+            if 2 * k <= words.count && 2 * k >= words.count - 1
+                && words[0..<k].joined(separator: " ").lowercased() == words[k..<(2 * k)].joined(separator: " ").lowercased() {
+                words = Array(words[0..<k])
+                break
+            }
+            k -= 1
+        }
+        let out = words.joined(separator: " ").trimmingCharacters(in: trimSet)
+        return out.isEmpty ? s : out
     }
 
     static func parseEpisode(_ title: String) -> EpisodeInfo? {

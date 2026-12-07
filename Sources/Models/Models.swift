@@ -16,14 +16,20 @@ struct MediaEntry: Identifiable, Hashable, Codable {
     let season: Int?
     let episode: Int?
     let episodeTitle: String?
+    /// Bij gebundelde reeksen (bijv. Formule 1): naam van het onderdeel, zoals "GP23 Abu Dhabi".
+    var partTitle: String? = nil
+    /// Andere versies van dezelfde film (andere taal, kwaliteit of bron).
+    var versions: [MediaEntry]? = nil
 
     var episodeLabel: String {
+        if partTitle != nil { return episodeTitle ?? name }
         if let e = episode { return "Aflevering \(e)" }
         return episodeTitle ?? name
     }
 
     /// Leesbaar, bijv. "Seizoen 2 · Aflevering 5".
     var episodeCode: String {
+        if let part = partTitle { return "\(part) · \(episodeTitle ?? name)" }
         let seasonText = Series.seasonTitle(season ?? 1)
         guard let e = episode else { return seasonText }
         return "\(seasonText) · Aflevering \(e)"
@@ -31,6 +37,7 @@ struct MediaEntry: Identifiable, Hashable, Codable {
 
     /// Korte variant voor kleine plekken, bijv. "Afl. 5 · Seizoen 2".
     var shortEpisodeCode: String {
+        if let part = partTitle { return "\(episodeTitle ?? name) · \(part)" }
         let seasonText = Series.seasonTitle(season ?? 1)
         guard let e = episode else { return seasonText }
         return "Afl. \(e) · \(seasonText)"
@@ -59,6 +66,11 @@ struct Series: Identifiable, Hashable {
     let group: String
     let seasons: [Int: [MediaEntry]]
     let seasonNumbers: [Int]
+    /// Eigen namen per "seizoen" (alleen bij gebundelde reeksen, bijv. "GP23 Abu Dhabi").
+    var seasonTitles: [Int: String] = [:]
+
+    var isCollection: Bool { id.hasPrefix("c-") }
+    func title(forSeason number: Int) -> String { seasonTitles[number] ?? Series.seasonTitle(number) }
 
     var episodeCount: Int { seasons.values.reduce(0) { $0 + $1.count } }
     var allEpisodes: [MediaEntry] { seasonNumbers.flatMap { seasons[$0] ?? [] } }
@@ -148,6 +160,11 @@ struct Library {
 
         // Films: nieuwste eerst (jaartal, daarna hoogste stream-ID = laatst toegevoegd).
         lib.movies = SortInfo.newestFirst(lib.movies)
+        // Dezelfde film uit meerdere categorieën → één titel met versies.
+        lib.movies = Library.mergeVersions(lib.movies)
+        // Reeksen zoals "Formule 1 - GP23 Abu Dhabi Qualifying" → één titel met onderdelen.
+        let (remaining, collections) = Library.collections(from: lib.movies)
+        lib.movies = remaining
         // Groepen volgen de al gesorteerde volgorde (geen tweede sortering nodig).
         var sortedGroups: [String: [MediaEntry]] = [:]
         for movie in lib.movies { sortedGroups[movie.group, default: []].append(movie) }
@@ -180,12 +197,135 @@ struct Library {
             lib.seriesByGroup[series.group, default: []].append(series)
         }
 
+        for c in collections {
+            newestEpisodeID[c.id] = c.allEpisodes.map { SortInfo.streamID($0.url) }.max() ?? 0
+            lib.series.append(c)
+            lib.seriesByKey[c.id] = c
+            lib.seriesByGroup[c.group, default: []].append(c)
+            if seenSeries.insert(c.group).inserted { lib.seriesGroups.append(c.group) }
+            for e in c.allEpisodes { lib.byURL[e.url] = e }
+        }
+
         // Series: laatst bijgewerkt (nieuwste aflevering) bovenaan.
         func newer(_ a: Series, _ b: Series) -> Bool { (newestEpisodeID[a.id] ?? 0) > (newestEpisodeID[b.id] ?? 0) }
         lib.series.sort(by: newer)
         for (group, list) in lib.seriesByGroup { lib.seriesByGroup[group] = list.sorted(by: newer) }
         lib.seriesAZ = SortInfo.alphabetical(lib.series) { $0.name }
         return lib
+    }
+
+    // MARK: Versies en gebundelde reeksen
+
+    private static let yearTail = try! NSRegularExpression(pattern: "\\s*(?:[-–]\\s*\\d{4}|\\(\\d{4}\\))\\s*$")
+    private static let collectionRegex = try! NSRegularExpression(pattern: "^(.{2,50}?)\\s+[-–]\\s+(.+)$")
+    private static let sessionRegex = try! NSRegularExpression(pattern: "(?i)\\s*[-–:]?\\s*\\b(free practice\\s*\\d|practice\\s*(?:one|two|three|\\d)|fp\\s*\\d|sprint qualifying|sprint shootout|sprint race|sprint|qualifying|kwalificatie|pre[- ]race|post[- ]race|race|highlights|samenvatting|warm[- ]?up|main card|early prelims|prelims|training\\s*\\d?)\\b.*$")
+
+    static func withoutYear(_ s: String) -> String {
+        let ns = s as NSString
+        return yearTail.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: ns.length), withTemplate: "")
+    }
+
+    static func mergeVersions(_ movies: [MediaEntry]) -> [MediaEntry] {
+        var out: [MediaEntry] = []
+        out.reserveCapacity(movies.count)
+        var index: [String: Int] = [:]
+        for m in movies {
+            let key = M3UParser.seriesKey(withoutYear(m.name)) + "|" + String(m.year ?? 0)
+            if let i = index[key] {
+                var first = out[i]
+                first.versions = (first.versions ?? []) + [m]
+                out[i] = first
+            } else {
+                index[key] = out.count
+                out.append(m)
+            }
+        }
+        return out
+    }
+
+    static func collections(from movies: [MediaEntry]) -> ([MediaEntry], [Series]) {
+        func groups(_ re: NSRegularExpression, _ s: String) -> [String]? {
+            let ns = s as NSString
+            guard let m = re.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else { return nil }
+            return (0..<m.numberOfRanges).map { i in
+                let r = m.range(at: i)
+                return r.location == NSNotFound ? "" : ns.substring(with: r)
+            }
+        }
+        var parts: [(prefix: String, sub: String)?] = []
+        var count: [String: Int] = [:]
+        for m in movies {
+            if let g = groups(collectionRegex, withoutYear(m.name)), g.count >= 3,
+               g[1].rangeOfCharacter(from: .letters) != nil, g[2].rangeOfCharacter(from: .letters) != nil {
+                let part = (prefix: g[1].trimmingCharacters(in: .whitespaces), sub: g[2].trimmingCharacters(in: .whitespaces))
+                parts.append(part)
+                count[part.prefix.lowercased(), default: 0] += 1
+            } else {
+                parts.append(nil)
+            }
+        }
+
+        struct Acc {
+            var name: String
+            var poster: String?
+            var group: String
+            var labels: [String] = []
+            var raw: [Int: [(MediaEntry, String)]] = [:]
+        }
+        var accs: [String: Acc] = [:]
+        var order: [String] = []
+        var rest: [MediaEntry] = []
+        for (i, m) in movies.enumerated() {
+            guard let part = parts[i], (count[part.prefix.lowercased()] ?? 0) >= 4 else {
+                rest.append(m)
+                continue
+            }
+            let key = part.prefix.lowercased()
+            if accs[key] == nil {
+                accs[key] = Acc(name: part.prefix, poster: m.logo, group: m.group)
+                order.append(key)
+            }
+            var label = ""
+            var session = part.sub
+            let ns = part.sub as NSString
+            if let sm = sessionRegex.firstMatch(in: part.sub, range: NSRange(location: 0, length: ns.length)),
+               sm.range.location > 0, sm.range(at: 1).location != NSNotFound {
+                label = ns.substring(to: sm.range.location).trimmingCharacters(in: .whitespaces)
+                session = ns.substring(from: sm.range(at: 1).location).trimmingCharacters(in: .whitespaces)
+            }
+            if label.isEmpty { label = "Alles" }
+            var acc = accs[key]!
+            if acc.poster == nil { acc.poster = m.logo }
+            var n = (acc.labels.firstIndex(of: label) ?? -1) + 1
+            if n == 0 {
+                acc.labels.append(label)
+                n = acc.labels.count
+            }
+            acc.raw[n, default: []].append((m, session))
+            accs[key] = acc
+        }
+
+        var result: [Series] = []
+        for key in order {
+            guard let acc = accs[key] else { continue }
+            let id = "c-" + M3UParser.seriesKey(acc.name)
+            var seasons: [Int: [MediaEntry]] = [:]
+            var titles: [Int: String] = [:]
+            for (n, list) in acc.raw {
+                titles[n] = acc.labels[n - 1]
+                let sorted = list.sorted { SortInfo.streamID($0.0.url) < SortInfo.streamID($1.0.url) }
+                seasons[n] = sorted.enumerated().map { idx, pair in
+                    MediaEntry(name: pair.0.name, url: pair.0.url, logo: pair.0.logo, group: pair.0.group, kind: .episode,
+                               seriesName: acc.name, seriesKey: id, season: n, episode: idx + 1, episodeTitle: pair.1,
+                               partTitle: titles[n])
+                }
+            }
+            var series = Series(id: id, name: acc.name, poster: acc.poster, group: acc.group,
+                                seasons: seasons, seasonNumbers: seasons.keys.sorted())
+            series.seasonTitles = titles
+            result.append(series)
+        }
+        return (rest, result)
     }
 }
 

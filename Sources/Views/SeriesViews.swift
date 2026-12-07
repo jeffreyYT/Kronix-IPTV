@@ -204,9 +204,13 @@ struct SeriesDetailView: View {
                             Haptics.press()
                             downloads.startAll(episodes)
                         } label: {
-                            Label("Download seizoen", systemImage: "arrow.down.circle")
+                            Label(series.isCollection ? "Download alles" : "Download seizoen", systemImage: "arrow.down.circle")
                         }
                         .buttonStyle(SecondaryButtonStyle())
+                    }
+
+                    if !series.isCollection {
+                        TrailerButton(title: series.name)
                     }
                 }
                 .padding(.horizontal)
@@ -280,7 +284,7 @@ struct SeriesDetailView: View {
                 withAnimation(.easeInOut(duration: 0.25)) { showSeasonPicker = true }
             } label: {
                 HStack(spacing: 10) {
-                    Text(Series.seasonTitle(season))
+                    Text(series.title(forSeason: season))
                         .font(.title3.weight(.bold))
                         .contentTransition(.opacity)
                     if series.seasonNumbers.count > 1 {
@@ -355,7 +359,7 @@ struct SeriesDetailView: View {
                     .font(.title3)
                     .foregroundStyle(Theme.gradient)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Taal voor \(Series.seasonTitle(season).lowercased())")
+                    Text("Taal voor \(series.title(forSeason: season).lowercased())")
                         .font(.subheadline.weight(.semibold))
                     Text("Audio: \(pref.audio.label) · Ondertiteling: \(pref.subtitle.label)\(custom ? "" : " (standaard)")")
                         .font(.caption)
@@ -406,7 +410,7 @@ struct EpisodeRow: View {
                             .foregroundStyle(Theme.accent2)
                     }
                 }
-                if let title = episode.episodeTitle {
+                if episode.partTitle == nil, let title = episode.episodeTitle {
                     Text(title)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -469,7 +473,7 @@ struct SeasonLanguageSheet: View {
                     }
                     .pickerStyle(.navigationLink)
                 } header: {
-                    Text(Series.seasonTitle(season))
+                    Text(series.title(forSeason: season))
                 } footer: {
                     Text("Elke aflevering start automatisch met deze keuze. Is de gekozen ondertiteling er niet, dan blijft ondertiteling uit. \"Standaard\" gebruikt wat de stream zelf aangeeft.")
                 }
@@ -534,7 +538,7 @@ struct SeasonPickerOverlay: View {
                                 onClose(number)
                             } label: {
                                 VStack(spacing: 2) {
-                                    Text(Series.seasonTitle(number))
+                                    Text(series.title(forSeason: number))
                                         .font(.system(size: isSelected ? 30 : 24, weight: isSelected ? .heavy : .semibold))
                                         .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.6))
                                     Text(count == 1 ? "1 aflevering" : "\(count) afleveringen")

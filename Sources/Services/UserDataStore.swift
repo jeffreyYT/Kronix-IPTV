@@ -205,6 +205,13 @@ final class UserDataStore: ObservableObject {
         scheduleProgressSave()
     }
 
+    /// Haalt titels uit "Verder kijken" (alleen nog niet uitgekeken voortgang).
+    func removeFromContinue(_ urls: [String]) {
+        Haptics.selection()
+        for u in urls where progress[u]?.isWatched == false { progress[u] = nil }
+        scheduleProgressSave()
+    }
+
     func clearAllProgress() {
         progress = [:]
         scheduleProgressSave()
@@ -251,6 +258,10 @@ final class ProfileStore: ObservableObject {
     @Published private(set) var profiles: [Profile] = []
     @Published private(set) var activeID: UUID?
     @Published var showPicker = false
+    /// True zolang de keuze bij het opstarten nog moet gebeuren (daarna volgt de intro).
+    @Published var launchPick = true
+    /// Wordt na de opstartkeuze aangezet om de intro te tonen.
+    @Published var playIntro = false
     @Published var showSettings = false
 
     /// Wordt aangeroepen na het wisselen van profiel (bijv. om 18+-filter toe te passen).
@@ -283,7 +294,8 @@ final class ProfileStore: ObservableObject {
         let active = profiles.first { $0.id == saved } ?? profiles[0]
         activeID = active.id
         userData.switchProfile(active.id.uuidString)
-        showPicker = profiles.count > 1
+        // Altijd eerst kiezen wie er kijkt, net als Netflix.
+        showPicker = true
     }
 
     var active: Profile? { profiles.first { $0.id == activeID } }

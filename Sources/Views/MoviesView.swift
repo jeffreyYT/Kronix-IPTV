@@ -218,6 +218,37 @@ struct MovieDetailView: View {
                             .buttonStyle(SecondaryButtonStyle())
                         }
                     }
+
+                    TrailerButton(title: entry.name)
+
+                    if let versions = entry.versions, !versions.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Andere versies")
+                                .font(.headline)
+                                .padding(.top, 6)
+                            ForEach(versions, id: \.url) { v in
+                                Button {
+                                    Haptics.press()
+                                    playback.play(v)
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "play.circle.fill")
+                                            .font(.title2)
+                                            .foregroundStyle(Theme.accent)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(v.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                            Text(v.group).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                        Spacer()
+                                    }
+                                    .padding(12)
+                                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+                                }
+                                .buttonStyle(PressableStyle())
+                                .foregroundStyle(.white)
+                            }
+                        }
+                    }
                 }
                 .padding(.horizontal)
             }
