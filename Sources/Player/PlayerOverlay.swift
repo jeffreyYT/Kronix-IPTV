@@ -120,7 +120,7 @@ struct PlayerOverlay: View {
 }
 
 enum PlayerSheet: String, Identifiable {
-    case tracks, options
+    case tracks, options, episodes
     var id: String { rawValue }
 }
 
@@ -201,6 +201,7 @@ struct PlayerHost: View {
             switch sheet {
             case .tracks: TrackSelectionSheet(vm: vm)
             case .options: PlaybackOptionsSheet(vm: vm)
+            case .episodes: PlayerEpisodesSheet(current: vm.entry)
             }
         }
     }
@@ -418,6 +419,13 @@ struct PlayerHost: View {
                 vm.isFill.toggle()
                 scheduleHide()
             }
+            if vm.entry.kind == .episode {
+                roundButton("rectangle.stack.fill") {
+                    Haptics.tap()
+                    activeSheet = .episodes
+                    hideToken += 1
+                }
+            }
             roundButton("captions.bubble.fill") {
                 Haptics.tap()
                 activeSheet = .tracks
@@ -465,6 +473,14 @@ struct PlayerHost: View {
                     nextPillButton
                 }
             }
+            if !vm.isLive, vm.durationMs > 0, let end = endTime {
+                HStack {
+                    Spacer()
+                    Text("Eindigt om \(end)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.8))
+                }
+            }
             HStack(spacing: 12) {
                 Text(format(ms: scrubbing ? Int(scrubValue * Double(vm.durationMs)) : vm.timeMs))
                     .font(.caption.monospacedDigit())
@@ -497,6 +513,15 @@ struct PlayerHost: View {
                     .frame(minWidth: 56, alignment: .trailing)
             }
         }
+    }
+
+    /// Kloktijd waarop de film of aflevering afgelopen is (rekening houdend met de afspeelsnelheid).
+    private var endTime: String? {
+        let remaining = Double(vm.remainingMs) / 1000 / Double(max(vm.rate, 0.1))
+        guard remaining > 0 else { return nil }
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f.string(from: Date().addingTimeInterval(remaining))
     }
 
     private var nextPillButton: some View {
@@ -776,5 +801,93 @@ struct PlaybackOptionsSheet: View {
                 }
             }
         }
+    }
+}
+
+
+// MARK: - Afleveringen in de speler
+
+struct PlayerEpisodesSheet: View {
+    let current: MediaEntry
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var userData: UserDataStore
+    @EnvironmentObject private var playback: PlaybackCoordinator
+    @Environment(\.dismiss) private var dismiss
+    @State private var season: Int?
+
+    private var series: Series? {
+        current.seriesKey.flatMap { library.library.seriesByKey[$0] }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let series {
+                    let selected = season ?? current.season ?? series.seasonNumbers.first ?? 1
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 14) {
+                                if series.seasonNumbers.count > 1 {
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        HStack(spacing: 8) {
+                                            ForEach(series.seasonNumbers, id: \.self) { n in
+                                                Button {
+                                                    Haptics.selection()
+                                                    season = n
+                                                } label: {
+                                                    Text(series.title(forSeason: n))
+                                                        .font(.subheadline.weight(.semibold))
+                                                        .lineLimit(1)
+                                                        .padding(.horizontal, 14).padding(.vertical, 8)
+                                                        .background(Capsule().fill(n == selected ? Color.white : Theme.card))
+                                                        .foregroundStyle(n == selected ? Color.black : Color.white)
+                                                }
+                                                .buttonStyle(PressableStyle(scale: 0.95))
+                                            }
+                                        }
+                                        .padding(.horizontal)
+                                    }
+                                }
+                                LazyVStack(spacing: 10) {
+                                    ForEach(series.episodes(in: selected)) { ep in
+                                        Button {
+                                            guard ep.url != current.url else { return }
+                                            Haptics.press()
+                                            dismiss()
+                                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { playback.play(ep) }
+                                        } label: {
+                                            EpisodeRow(episode: ep, fallbackImage: series.poster)
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                                        .strokeBorder(ep.url == current.url ? Theme.accent2 : .clear, lineWidth: 2)
+                                                )
+                                        }
+                                        .buttonStyle(PressableStyle(scale: 0.98))
+                                        .foregroundStyle(.white)
+                                        .id(ep.url)
+                                    }
+                                }
+                                .padding(.horizontal)
+                            }
+                            .padding(.vertical, 12)
+                        }
+                        .onAppear { proxy.scrollTo(current.url, anchor: .center) }
+                    }
+                    .navigationTitle(series.name)
+                } else {
+                    EmptyStateView(icon: "rectangle.stack", title: "Geen afleveringen",
+                                   message: "Deze aflevering hoort niet bij een serie in je bibliotheek.")
+                }
+            }
+            .background(Theme.background.ignoresSafeArea())
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Klaar") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .preferredColorScheme(.dark)
     }
 }

@@ -12,6 +12,7 @@ struct SettingsView: View {
     @State private var playlistToDelete: Playlist?
     @Environment(\.dismiss) private var dismiss
     @AppStorage("introEnabled") private var introEnabled = true
+    @AppStorage("posterTitles") private var posterTitles = false
     @AppStorage("introSound") private var introSound = true
 
     var body: some View {
@@ -73,6 +74,10 @@ struct SettingsView: View {
                     Text("Kinderslot")
                 } footer: {
                     Text("Verbergt categorieën met bijvoorbeeld 'adult', 'xxx' of '18+' in de naam. Geldt per profiel, handig voor een kinderprofiel.")
+                }
+
+                Section("Weergave") {
+                    Toggle("Titels onder posters", isOn: $posterTitles)
                 }
 
                 Section("Intro") {

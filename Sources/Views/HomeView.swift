@@ -33,6 +33,16 @@ struct HomeView: View {
     @EnvironmentObject private var downloadIndex: DownloadIndex
     @EnvironmentObject private var profiles: ProfileStore
     @Namespace private var zoom
+    @State private var path = NavigationPath()
+    @State private var info: HomeItem?
+
+    /// Eén uitgelichte titel per dag (wisselt dagelijks, blijft binnen de dag gelijk).
+    private var billboardItem: HomeItem? {
+        let list = heroItems
+        guard !list.isEmpty else { return nil }
+        let day = Calendar.current.ordinality(of: .day, in: .era, for: Date()) ?? 0
+        return list[day % list.count]
+    }
 
     /// Top 10 vandaag: de nieuwste titels met poster, films en series door elkaar.
     private var topTen: [HomeItem] {
@@ -78,9 +88,9 @@ struct HomeView: View {
     private var heroItems: [HomeItem] {
         let lib = library.library
         var items: [HomeItem] = []
-        items += Array(lib.movies.lazy.filter { $0.logo != nil }.prefix(4)).map { HomeItem.movie($0) }
-        items += Array(lib.series.lazy.filter { $0.poster != nil }.prefix(3)).map { HomeItem.series($0) }
-        return Array(items.prefix(6))
+        items += Array(lib.movies.lazy.filter { $0.logo != nil }.prefix(8)).map { HomeItem.movie($0) }
+        items += Array(lib.series.lazy.filter { $0.poster != nil && !$0.isCollection }.prefix(6)).map { HomeItem.series($0) }
+        return items
     }
 
     private var continueItems: [HomeItem] {
@@ -117,7 +127,7 @@ struct HomeView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 if library.activePlaylist == nil {
                     NoPlaylistView()
@@ -129,18 +139,14 @@ struct HomeView: View {
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 26) {
-                            let hero = heroItems
-                            if !hero.isEmpty {
-                                // Uitrekkende header bij omlaag trekken, licht parallax-effect bij scrollen.
-                                GeometryReader { geo in
-                                    let minY = geo.frame(in: .global).minY
-                                    HeroCarousel(items: hero, zoom: zoom)
-                                        .frame(height: 520 + max(0, minY))
-                                        .offset(y: minY > 0 ? -minY : -minY * 0.35)
-                                        .opacity(minY < 0 ? max(0.3, 1 + Double(minY) / 600) : 1)
+                            let bb = billboardItem
+                            VStack(spacing: 16) {
+                                HomeChipsBar()
+                                if let bb {
+                                    Billboard(item: bb, zoom: zoom)
                                 }
-                                .frame(height: 520)
                             }
+                            .padding(.top, 4)
 
                             let cont = continueItems
                             if !cont.isEmpty {
@@ -157,6 +163,11 @@ struct HomeView: View {
                                 HomeRow(title: "Omdat je \(because.title) keek", items: because.items, zoom: zoom)
                             }
 
+                            let favs = favoriteItems
+                            if !favs.isEmpty {
+                                HomeRow(title: "Mijn lijst", items: favs, zoom: zoom)
+                            }
+
                             if !library.library.movies.isEmpty {
                                 HomeRow(title: "Nieuwe films",
                                         items: library.library.movies.prefix(20).map { HomeItem.movie($0) },
@@ -166,11 +177,6 @@ struct HomeView: View {
                                 HomeRow(title: "Nieuwe afleveringen",
                                         items: library.library.series.prefix(20).map { HomeItem.series($0) },
                                         zoom: zoom)
-                            }
-
-                            let favs = favoriteItems
-                            if !favs.isEmpty {
-                                HomeRow(title: "Mijn lijst", items: favs, zoom: zoom)
                             }
 
                             ForEach(library.library.seriesGroups.prefix(6), id: \.self) { group in
@@ -187,11 +193,20 @@ struct HomeView: View {
                         }
                         .padding(.bottom, 110)
                     }
-                    .ignoresSafeArea(edges: .top)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.background.ignoresSafeArea())
+            .background {
+                ZStack(alignment: .top) {
+                    Theme.background
+                    if !library.library.isEmpty, let bb = billboardItem {
+                        BillboardBackdrop(url: bb.image)
+                            .frame(height: 620)
+                            .id(bb.id)
+                    }
+                }
+                .ignoresSafeArea()
+            }
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     KronixToolbarLogo()
@@ -201,6 +216,27 @@ struct HomeView: View {
             .toolbarBackground(.hidden, for: .navigationBar)
             .navigationDestination(for: MediaEntry.self) { MovieDetailView(entry: $0).zoomDestination("m:" + $0.url, in: zoom) }
             .navigationDestination(for: Series.self) { SeriesDetailView(series: $0).zoomDestination("s:" + $0.id, in: zoom) }
+            .navigationDestination(for: HomeRoute.self) { route in
+                switch route {
+                case .myList: MyListView(zoom: zoom)
+                case .newPopular: NewPopularView()
+                case .category(let g, let series): CategoryPage(group: g, series: series, zoom: zoom)
+                }
+            }
+        }
+        .environment(\.showInfo) { item in info = item }
+        .sheet(item: $info) { item in
+            InfoSheet(item: item) { target in
+                switch target {
+                case .movie(let m): path.append(m)
+                case .series(let s): path.append(s)
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .kronixOpenCategory)) { note in
+            guard let g = note.userInfo?["group"] as? String else { return }
+            let series = note.userInfo?["series"] as? Bool ?? false
+            path.append(HomeRoute.category(g, series: series))
         }
     }
 }
@@ -218,18 +254,12 @@ struct HomeRow: View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader(title: title)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
+                LazyHStack(alignment: .top, spacing: 10) {
                     ForEach(items) { item in
-                        if let onRemove {
-                            link(for: item)
-                                .contextMenu {
-                                    Button(role: .destructive) { onRemove(item) } label: {
-                                        Label("Verwijderen uit rij", systemImage: "xmark.circle")
-                                    }
-                                }
-                        } else {
-                            link(for: item)
-                        }
+                        HomePoster(item: item, zoom: zoom, width: 112,
+                                   progress: showProgress ? progress(for: item) : nil,
+                                   caption: showProgress ? caption(for: item) : nil,
+                                   onRemove: onRemove)
                     }
                 }
                 .padding(.horizontal)
@@ -237,27 +267,14 @@ struct HomeRow: View {
         }
     }
 
-    @ViewBuilder
-    private func link(for item: HomeItem) -> some View {
-        switch item {
-        case .movie(let m):
-            NavigationLink(value: m) {
-                PosterCard(title: m.name, imageURL: m.logo,
-                           progress: showProgress ? userData.progress(for: m.url)?.fraction : nil,
-                           downloaded: downloadIndex.isDownloaded(m))
-                    .frame(width: 116)
-                    .zoomSource(item.id, in: zoom)
-            }
-            .buttonStyle(PressableStyle())
-        case .series(let s):
-            NavigationLink(value: s) {
-                PosterCard(title: s.name, imageURL: s.poster,
-                           caption: showProgress ? SeriesDetailView.nextUp(in: s, userData: userData)?.entry.shortEpisodeCode : nil)
-                    .frame(width: 116)
-                    .zoomSource(item.id, in: zoom)
-            }
-            .buttonStyle(PressableStyle())
-        }
+    private func progress(for item: HomeItem) -> Double? {
+        if case .movie(let m) = item { return userData.progress(for: m.url)?.fraction }
+        return nil
+    }
+
+    private func caption(for item: HomeItem) -> String? {
+        if case .series(let s) = item { return SeriesDetailView.nextUp(in: s, userData: userData)?.entry.shortEpisodeCode }
+        return nil
     }
 }
 
@@ -291,108 +308,8 @@ struct TopTenRow: View {
         }
     }
 
-    @ViewBuilder
     private func link(_ item: HomeItem) -> some View {
-        switch item {
-        case .movie(let m):
-            NavigationLink(value: m) {
-                PosterCard(title: m.name, imageURL: m.logo)
-                    .frame(width: 104)
-                    .zoomSource(item.id, in: zoom)
-            }
-            .buttonStyle(PressableStyle())
-        case .series(let s):
-            NavigationLink(value: s) {
-                PosterCard(title: s.name, imageURL: s.poster)
-                    .frame(width: 104)
-                    .zoomSource(item.id, in: zoom)
-            }
-            .buttonStyle(PressableStyle())
-        }
+        HomePoster(item: item, zoom: zoom, width: 104)
     }
 }
 
-struct HeroCarousel: View {
-    let items: [HomeItem]
-    let zoom: Namespace.ID
-    @EnvironmentObject private var playback: PlaybackCoordinator
-    @EnvironmentObject private var userData: UserDataStore
-    @State private var page = 0
-    private let timer = Timer.publish(every: 7, on: .main, in: .common).autoconnect()
-
-    var body: some View {
-        TabView(selection: $page) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                heroPage(item).tag(index)
-            }
-        }
-        .tabViewStyle(.page(indexDisplayMode: .automatic))
-        .onReceive(timer) { _ in
-            guard items.count > 1 else { return }
-            withAnimation(.easeInOut(duration: 0.6)) { page = (page + 1) % items.count }
-        }
-    }
-
-    private func heroPage(_ item: HomeItem) -> some View {
-        ZStack(alignment: .bottom) {
-            GeometryReader { geo in
-                RemoteImage(url: item.image, fallbackText: item.title, maxPixel: 1000)
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .clipped()
-            }
-            LinearGradient(colors: [.black.opacity(0.35), .clear, Theme.background.opacity(0.7), Theme.background],
-                           startPoint: .top, endPoint: .bottom)
-
-            VStack(spacing: 14) {
-                Text(item.title)
-                    .font(.system(size: 30, weight: .heavy))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .shadow(radius: 10)
-                HStack(spacing: 12) {
-                    Button {
-                        play(item)
-                    } label: {
-                        Label("Afspelen", systemImage: "play.fill")
-                            .font(.headline)
-                            .padding(.horizontal, 26).padding(.vertical, 12)
-                            .background(Color.white, in: Capsule())
-                            .foregroundStyle(.black)
-                    }
-                    .buttonStyle(PressableStyle())
-
-                    infoLink(item)
-                }
-            }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 44)
-        }
-    }
-
-    @ViewBuilder
-    private func infoLink(_ item: HomeItem) -> some View {
-        let label = Label("Info", systemImage: "info.circle")
-            .font(.headline)
-            .padding(.horizontal, 22).padding(.vertical, 12)
-            .background(.ultraThinMaterial, in: Capsule())
-            .foregroundStyle(.white)
-        switch item {
-        case .movie(let m):
-            NavigationLink(value: m) { label }
-                .buttonStyle(PressableStyle())
-        case .series(let s):
-            NavigationLink(value: s) { label }
-                .buttonStyle(PressableStyle())
-        }
-    }
-
-    private func play(_ item: HomeItem) {
-        Haptics.press()
-        switch item {
-        case .movie(let m):
-            playback.play(m)
-        case .series(let s):
-            if let next = SeriesDetailView.nextUp(in: s, userData: userData) { playback.play(next.entry) }
-        }
-    }
-}

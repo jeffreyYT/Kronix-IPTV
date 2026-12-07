@@ -203,8 +203,8 @@ struct MovieDetailView: View {
                         Button {
                             userData.toggleFavorite(entry.url)
                         } label: {
-                            Label(userData.isFavorite(entry.url) ? "Favoriet" : "Toevoegen aan favorieten",
-                                  systemImage: userData.isFavorite(entry.url) ? "star.fill" : "star")
+                            Label("Mijn lijst",
+                                  systemImage: userData.isFavorite(entry.url) ? "checkmark" : "plus")
                         }
                         .buttonStyle(SecondaryButtonStyle())
 

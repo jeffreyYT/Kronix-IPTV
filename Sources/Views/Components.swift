@@ -115,6 +115,17 @@ struct ProfileAvatar: View {
                                  startPoint: .topLeading, endPoint: .bottomTrailing))
             .frame(width: size, height: size)
             .overlay(Text(profile.emoji).font(.system(size: size * 0.5)))
+            .overlay(alignment: .bottom) {
+                if profile.isKids && size >= 60 {
+                    Text("KIDS")
+                        .font(.system(size: size * 0.11, weight: .black))
+                        .tracking(1.5)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Capsule().fill(.white))
+                        .foregroundStyle(Theme.accent)
+                        .padding(.bottom, size * 0.07)
+                }
+            }
     }
 }
 
@@ -146,6 +157,7 @@ struct ProfileToolbarButton: View {
 struct ProfileSwitcherSheet: View {
     @EnvironmentObject private var profiles: ProfileStore
     @Environment(\.dismiss) private var dismiss
+    @State private var pinFor: Profile?
 
     var body: some View {
         VStack(spacing: 22) {
@@ -157,7 +169,13 @@ struct ProfileSwitcherSheet: View {
                 HStack(spacing: 18) {
                     ForEach(profiles.profiles) { p in
                         Button {
+                            if p.hasPin && p.id != profiles.activeID {
+                                Haptics.tap()
+                                pinFor = p
+                                return
+                            }
                             Haptics.press()
+                            ClickSound.play()
                             withAnimation(.easeInOut) { profiles.select(p) }
                             dismiss()
                         } label: {
@@ -207,6 +225,15 @@ struct ProfileSwitcherSheet: View {
         .frame(maxWidth: .infinity)
         .background(Theme.background.ignoresSafeArea())
         .preferredColorScheme(.dark)
+        .fullScreenCover(item: $pinFor) { p in
+            PinEntryView(profile: p) { ok in
+                pinFor = nil
+                guard ok else { return }
+                ClickSound.play()
+                withAnimation(.easeInOut) { profiles.select(p) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { dismiss() }
+            }
+        }
     }
 }
 
@@ -230,6 +257,8 @@ struct PosterCard: View {
     var progress: Double?
     var downloaded = false
     var caption: String?
+    /// Netflix toont geen titels onder posters; aan te zetten in Instellingen.
+    @AppStorage("posterTitles") private var showTitles = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -253,10 +282,12 @@ struct PosterCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .shadow(color: .black.opacity(0.45), radius: 6, y: 3)
 
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .lineLimit(2)
-                .foregroundStyle(.primary)
+            if showTitles {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(2)
+                    .foregroundStyle(.primary)
+            }
             if let caption {
                 Text(caption)
                     .font(.caption2)
@@ -681,17 +712,21 @@ extension Int64 {
 struct TrailerButton: View {
     let title: String
 
+    static func open(_ title: String) {
+        let clean = Library.withoutYear(title)
+        let year = SortInfo.year(title).map { " \($0)" } ?? ""
+        let q = (clean + year + " trailer").addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        if let app = URL(string: "youtube://results?search_query=" + q), UIApplication.shared.canOpenURL(app) {
+            UIApplication.shared.open(app)
+        } else if let web = URL(string: "https://m.youtube.com/results?search_query=" + q) {
+            UIApplication.shared.open(web)
+        }
+    }
+
     var body: some View {
         Button {
             Haptics.tap()
-            let clean = Library.withoutYear(title)
-            let year = SortInfo.year(title).map { " \($0)" } ?? ""
-            let q = (clean + year + " trailer").addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-            if let app = URL(string: "youtube://results?search_query=" + q), UIApplication.shared.canOpenURL(app) {
-                UIApplication.shared.open(app)
-            } else if let web = URL(string: "https://m.youtube.com/results?search_query=" + q) {
-                UIApplication.shared.open(web)
-            }
+            TrailerButton.open(title)
         } label: {
             Label("Trailer bekijken", systemImage: "play.rectangle")
         }

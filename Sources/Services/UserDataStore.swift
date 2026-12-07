@@ -318,6 +318,7 @@ final class ProfileStore: ObservableObject {
         guard let i = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
         profiles[i] = profile
         persist()
+        if profile.id == activeID { onProfileChanged?() }
     }
 
     func delete(_ profile: Profile) {

@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 enum ContentKind: String, Codable {
     case live, movie, episode
@@ -409,6 +410,17 @@ struct Profile: Identifiable, Codable, Hashable {
     var name: String
     var emoji: String
     var colorIndex: Int
+    /// Kinderprofiel (alleen op dit apparaat, wordt niet gesynchroniseerd).
+    var kids: Bool? = nil
+    /// SHA-256 van de pincode (alleen op dit apparaat).
+    var pin: String? = nil
+
+    var isKids: Bool { kids == true }
+    var hasPin: Bool { !(pin ?? "").isEmpty }
+
+    static func hashPin(_ code: String) -> String {
+        SHA256.hash(data: Data(("kronix:" + code).utf8)).map { String(format: "%02x", $0) }.joined()
+    }
 
     static let emojis = ["😎", "🦊", "🐼", "🦁", "🐸", "🐙", "🚀", "🎮", "⚽️", "🎬", "👾", "🌟", "🐶", "🐱", "🦄", "🍿"]
 }

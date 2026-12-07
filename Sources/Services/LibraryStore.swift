@@ -20,8 +20,19 @@ final class LibraryStore: ObservableObject {
     private let folder: URL
     private var allEntries: [MediaEntry] = []
     private(set) var hideAdult = false
+    /// Kinderprofiel: alleen kindvriendelijke categorieën.
+    private(set) var kidsOnly = false
 
     private static let adultWords = ["adult", "xxx", "18+", "+18", "porn", "erotic", "sexy", "for adults", "volwassen"]
+
+    private static let kidsWords = ["kids", "kid ", "kinder", "kinderen", "jeugd", "junior", "children", "child", "cartoon",
+                                    "animatie", "animation", "anime", "disney", "pixar", "dreamworks", "family", "familie",
+                                    "nickelodeon", "nick jr", "nickjr", "baby", "boomerang", "zappelin", "jimjam", "pbs kids"]
+
+    static func isKids(_ text: String) -> Bool {
+        let g = " " + text.lowercased() + " "
+        return kidsWords.contains { g.contains($0) }
+    }
 
     static func isAdult(_ group: String) -> Bool {
         let g = group.lowercased()
@@ -74,11 +85,12 @@ final class LibraryStore: ObservableObject {
         processingID = p.id
         isProcessing = true
         let hide = hideAdult
+        let kids = kidsOnly
         let cache = cacheURL(for: p)
         DispatchQueue.global(qos: .userInitiated).async {
             let cached = Self.readCache(cache, source: url)
             let entries = cached ?? Self.parseFile(url)
-            let lib = Self.build(entries, hideAdult: hide)
+            let lib = Self.build(entries, hideAdult: hide, kids: kids)
             DispatchQueue.main.async {
                 self.allEntries = entries
                 self.library = lib
@@ -94,18 +106,27 @@ final class LibraryStore: ObservableObject {
 
     /// 18+-categorieën verbergen of tonen (per profiel).
     func setHideAdult(_ hide: Bool) {
-        guard hide != hideAdult else { return }
+        setFilter(hideAdult: hide, kids: kidsOnly)
+    }
+
+    /// Filter van het actieve profiel toepassen (18+ verbergen, kinderprofiel).
+    func setFilter(hideAdult hide: Bool, kids: Bool) {
+        guard hide != hideAdult || kids != kidsOnly else { return }
         hideAdult = hide
+        kidsOnly = kids
         guard !allEntries.isEmpty else { return }
         let entries = allEntries
         DispatchQueue.global(qos: .userInitiated).async {
-            let lib = Self.build(entries, hideAdult: hide)
+            let lib = Self.build(entries, hideAdult: hide, kids: kids)
             DispatchQueue.main.async { self.library = lib }
         }
     }
 
-    private static func build(_ entries: [MediaEntry], hideAdult: Bool) -> Library {
-        Library.build(from: hideAdult ? entries.filter { !isAdult($0.group) } : entries)
+    private static func build(_ entries: [MediaEntry], hideAdult: Bool, kids: Bool) -> Library {
+        if kids {
+            return Library.build(from: entries.filter { !isAdult($0.group) && (isKids($0.group) || ($0.kind == .live && isKids($0.name))) })
+        }
+        return Library.build(from: hideAdult ? entries.filter { !isAdult($0.group) } : entries)
     }
 
     private static func parseFile(_ url: URL) -> [MediaEntry] {

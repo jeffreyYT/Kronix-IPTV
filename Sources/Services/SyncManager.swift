@@ -562,7 +562,13 @@ final class SyncManager: ObservableObject {
         var live: [Profile] = []
         for (id, p) in doc.profiles where p.del != true {
             guard let uuid = UUID(uuidString: id) else { continue }
-            live.append(Profile(id: uuid, name: p.name, emoji: p.emoji, colorIndex: p.color))
+            var prof = Profile(id: uuid, name: p.name, emoji: p.emoji, colorIndex: p.color)
+            // Kinderprofiel en pincode zijn lokaal: overnemen van het bestaande profiel.
+            if let local = profiles.profiles.first(where: { $0.id == uuid }) {
+                prof.kids = local.kids
+                prof.pin = local.pin
+            }
+            live.append(prof)
         }
         guard !live.isEmpty else { return }
         // Behoud de lokale volgorde; nieuwe profielen komen erachter op naam.

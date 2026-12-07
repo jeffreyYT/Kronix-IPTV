@@ -195,8 +195,8 @@ struct SeriesDetailView: View {
                         Button {
                             userData.toggleFavorite(favoriteKey)
                         } label: {
-                            Label(userData.isFavorite(favoriteKey) ? "In favorieten" : "Favoriet",
-                                  systemImage: userData.isFavorite(favoriteKey) ? "star.fill" : "star")
+                            Label("Mijn lijst",
+                                  systemImage: userData.isFavorite(favoriteKey) ? "checkmark" : "plus")
                         }
                         .buttonStyle(SecondaryButtonStyle())
 

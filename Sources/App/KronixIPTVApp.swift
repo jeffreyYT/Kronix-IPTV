@@ -18,10 +18,10 @@ struct KronixIPTVApp: App {
         userData = ud
         let p = ProfileStore(userData: ud)
         let lib = LibraryStore()
-        lib.setHideAdult(ud.hideAdult)
-        p.onProfileChanged = { [weak lib, weak ud] in
+        lib.setFilter(hideAdult: ud.hideAdult, kids: p.active?.isKids == true)
+        p.onProfileChanged = { [weak lib, weak ud, weak p] in
             guard let lib, let ud else { return }
-            lib.setHideAdult(ud.hideAdult)
+            lib.setFilter(hideAdult: ud.hideAdult, kids: p?.active?.isKids == true)
         }
         profiles = p
         library = lib
@@ -96,12 +96,12 @@ struct RootView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var profiles: ProfileStore
     @EnvironmentObject private var downloadIndex: DownloadIndex
-    @State private var tab = 0
+    @StateObject private var router = AppRouter()
     private var showSplash: Bool { profiles.playIntro }
 
     var body: some View {
         ZStack {
-            TabView(selection: $tab) {
+            TabView(selection: $router.tab) {
                 HomeView()
                     .tabItem { Label("Home", systemImage: "house.fill") }
                     .tag(0)
@@ -121,7 +121,7 @@ struct RootView: View {
             }
             .id(profiles.activeID)
             .transition(.opacity)
-            .onChange(of: tab) { _ in UISelectionFeedbackGenerator().selectionChanged() }
+            .onChange(of: router.tab) { _ in UISelectionFeedbackGenerator().selectionChanged() }
 
             PlayerOverlay()
 
@@ -153,6 +153,7 @@ struct RootView: View {
                     .zIndex(20)
             }
         }
+        .environmentObject(router)
         .animation(.easeInOut(duration: 0.25), value: library.isLoading)
         .animation(.easeInOut(duration: 0.3), value: library.isProcessing)
         .sheet(isPresented: $profiles.showSettings) { SettingsView() }
