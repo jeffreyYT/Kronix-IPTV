@@ -154,6 +154,7 @@ struct RootView: View {
             }
         }
         .environmentObject(router)
+        .onAppear { DemoMode.apply(library: library, profiles: profiles, router: router) }
         .animation(.easeInOut(duration: 0.25), value: library.isLoading)
         .animation(.easeInOut(duration: 0.3), value: library.isProcessing)
         .sheet(isPresented: $profiles.showSettings) { SettingsView() }
@@ -163,6 +164,25 @@ struct RootView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(library.errorMessage ?? "")
+        }
+    }
+}
+
+
+/// Alleen voor de screenshot-workflow op GitHub: start met `-kxDemoURL <url> -kxTab <n>`.
+/// Gewone gebruikers merken hier niets van.
+enum DemoMode {
+    static var isOn: Bool { UserDefaults.standard.string(forKey: "kxDemoURL") != nil }
+
+    static func apply(library: LibraryStore, profiles: ProfileStore, router: AppRouter) {
+        let d = UserDefaults.standard
+        guard let url = d.string(forKey: "kxDemoURL") else { return }
+        profiles.launchPick = false
+        profiles.playIntro = false
+        profiles.showPicker = false
+        router.tab = d.integer(forKey: "kxTab")
+        if !library.playlists.contains(where: { $0.sourceURL == url }) {
+            library.addPlaylist(name: "Demo", urlString: url) { _ in }
         }
     }
 }

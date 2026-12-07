@@ -27,6 +27,8 @@ enum HomeItem: Identifiable, Hashable {
 }
 
 struct HomeView: View {
+    @ObservedObject private var world = WorldTop10.shared
+    @ObservedObject private var prefs = LocalPrefs.shared
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var userData: UserDataStore
     @EnvironmentObject private var playback: PlaybackCoordinator
@@ -154,9 +156,19 @@ struct HomeView: View {
                                         showProgress: true, onRemove: removeFromContinue)
                             }
 
-                            let top = topTen
-                            if top.count >= 5 {
-                                TopTenRow(items: top, zoom: zoom)
+                            CatchUpRow()
+
+                            let wt = world.matches(in: library.library)
+                            if wt.films.count >= 3 {
+                                TopTenRow(title: "Top 10 films wereldwijd", items: wt.films, zoom: zoom)
+                            } else {
+                                let top = topTen
+                                if top.count >= 5 {
+                                    TopTenRow(title: "Top 10 nieuwste titels", items: top, zoom: zoom)
+                                }
+                            }
+                            if wt.series.count >= 3 {
+                                TopTenRow(title: "Top 10 series wereldwijd", items: wt.series, zoom: zoom)
                             }
 
                             if let because = becauseYouWatched {
@@ -179,13 +191,13 @@ struct HomeView: View {
                                         zoom: zoom)
                             }
 
-                            ForEach(library.library.seriesGroups.prefix(6), id: \.self) { group in
+                            ForEach(prefs.visible(library.library.seriesGroups, "s").prefix(6), id: \.self) { group in
                                 HomeRow(title: group,
                                         items: (library.library.seriesByGroup[group] ?? []).prefix(20).map { HomeItem.series($0) },
                                         zoom: zoom)
                             }
 
-                            ForEach(library.library.movieGroups.prefix(8), id: \.self) { group in
+                            ForEach(prefs.visible(library.library.movieGroups, "m").prefix(8), id: \.self) { group in
                                 HomeRow(title: group,
                                         items: (library.library.moviesByGroup[group] ?? []).prefix(20).map { HomeItem.movie($0) },
                                         zoom: zoom)
@@ -225,6 +237,10 @@ struct HomeView: View {
             }
         }
         .environment(\.showInfo) { item in info = item }
+        .onAppear {
+            WorldTop10.shared.refreshIfNeeded()
+            prefs.use(profile: profiles.activeID)
+        }
         .sheet(item: $info) { item in
             InfoSheet(item: item) { target in
                 switch target {
@@ -280,12 +296,13 @@ struct HomeRow: View {
 
 /// Netflix-achtige Top 10 met grote cijfers naast de posters.
 struct TopTenRow: View {
+    var title = "Top 10 vandaag"
     let items: [HomeItem]
     let zoom: Namespace.ID
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "Top 10 vandaag")
+            SectionHeader(title: title)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .bottom, spacing: 6) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
@@ -313,3 +330,86 @@ struct TopTenRow: View {
     }
 }
 
+
+
+/// "Gemist? Kijk het terug": recent afgelopen programma's van je favoriete en laatst bekeken zenders.
+struct CatchUpRow: View {
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var userData: UserDataStore
+    @EnvironmentObject private var playback: PlaybackCoordinator
+    @ObservedObject private var prefs = LocalPrefs.shared
+    @State private var items: [(MediaEntry, EPGProgram)] = []
+    @State private var loadedKey = ""
+
+    private var channels: [MediaEntry] {
+        let lib = library.library
+        var seen = Set<String>()
+        var out: [MediaEntry] = []
+        for u in prefs.recent { if let c = lib.byURL[u], seen.insert(u).inserted { out.append(c) } }
+        for c in lib.live where userData.isFavorite(c.url) && seen.insert(c.url).inserted { out.append(c) }
+        return Array(out.prefix(8))
+    }
+
+    var body: some View {
+        Group {
+            if !items.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionHeader(title: "Gemist? Kijk het terug")
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: 10) {
+                            ForEach(items, id: \.1.id) { pair in
+                                Button {
+                                    if let e = XtreamService.catchUpEntry(channel: pair.0, program: pair.1) {
+                                        Haptics.press()
+                                        playback.play(e)
+                                    }
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        RemoteImage(url: pair.0.logo, contentMode: .fit, fallbackText: pair.0.name, maxPixel: 120)
+                                            .frame(width: 46, height: 32)
+                                            .padding(3)
+                                            .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(pair.1.title)
+                                                .font(.subheadline.weight(.semibold))
+                                                .lineLimit(1)
+                                            Text("\(pair.0.name) · \(XtreamService.dayLabel(pair.1.start)) \(XtreamService.time(pair.1.start))")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        .frame(width: 160, alignment: .leading)
+                                        Image(systemName: "gobackward")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(Theme.accent2)
+                                    }
+                                    .padding(10)
+                                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                }
+                                .buttonStyle(PressableStyle())
+                                .foregroundStyle(.white)
+                            }
+                        }
+                        .padding(.horizontal)
+                    }
+                }
+            }
+        }
+        .task(id: channels.map(\.url).joined(separator: "|")) {
+            let chans = channels
+            let key = chans.map(\.url).joined(separator: "|")
+            guard !chans.isEmpty, key != loadedKey else { return }
+            var found: [(MediaEntry, EPGProgram)] = []
+            let cutoff = Date().addingTimeInterval(-30 * 3600)
+            for c in chans {
+                let progs = await XtreamService.shared.dayGuide(c.url)
+                for p in progs where p.archiveURL != nil && p.end > cutoff && p.end.timeIntervalSince(p.start) >= 900 {
+                    found.append((c, p))
+                }
+            }
+            found.sort { $0.1.end > $1.1.end }
+            items = Array(found.prefix(24))
+            loadedKey = key
+        }
+    }
+}

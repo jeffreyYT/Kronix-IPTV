@@ -128,6 +128,24 @@ struct PlayerHost: View {
     @ObservedObject var vm: PlayerController
     let expanded: Bool
     @EnvironmentObject private var playback: PlaybackCoordinator
+    @EnvironmentObject private var library: LibraryStore
+    @ObservedObject private var xt = XtreamService.shared
+
+    private var isCatchUp: Bool { vm.entry.group.hasPrefix("Terugkijken") }
+
+    /// Live tv: naar de vorige/volgende zender in dezelfde categorie.
+    private func zap(_ dir: Int) {
+        let e = vm.entry
+        let lib = library.library
+        var list = lib.liveByGroup[e.group] ?? []
+        if !list.contains(where: { $0.url == e.url }) { list = lib.live }
+        guard list.count > 1 else { return }
+        let i = list.firstIndex(where: { $0.url == e.url }) ?? 0
+        let next = list[(i + dir + list.count) % list.count]
+        Haptics.tap()
+        LocalPrefs.shared.pushRecent(next.url)
+        playback.play(next)
+    }
 
     @State private var showControls = true
     @State private var activeSheet: PlayerSheet?
@@ -363,8 +381,15 @@ struct PlayerHost: View {
                     Text(vm.entry.playerTitle)
                         .font(.headline)
                         .lineLimit(1)
+                        .onAppear { if vm.isLive { xt.request(vm.entry.url) } }
+                        .onChange(of: vm.entry.url) { u in if vm.isLive { xt.request(u) } }
                 }
-                if let sub = vm.entry.playerSubtitle {
+                if vm.isLive, !isCatchUp, let n = xt.nowPlaying(vm.entry.url) {
+                    Text("Nu: \(n.now.title) · tot \(XtreamService.time(n.now.end))" + (n.next.map { " · daarna \($0.title)" } ?? ""))
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(1)
+                } else if let sub = vm.entry.playerSubtitle {
                     Text(sub)
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.75))
@@ -442,6 +467,12 @@ struct PlayerHost: View {
                     vm.skip(seconds: -10)
                     scheduleHide()
                 }
+            } else if !isCatchUp {
+                roundButton("chevron.up", size: 26) {
+                    zap(-1)
+                    scheduleHide()
+                }
+                .accessibilityLabel("Vorige zender")
             }
             Button {
                 Haptics.tap()
@@ -461,6 +492,12 @@ struct PlayerHost: View {
                     vm.skip(seconds: 10)
                     scheduleHide()
                 }
+            } else if !isCatchUp {
+                roundButton("chevron.down", size: 26) {
+                    zap(1)
+                    scheduleHide()
+                }
+                .accessibilityLabel("Volgende zender")
             }
         }
     }

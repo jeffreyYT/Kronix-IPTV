@@ -98,7 +98,7 @@ struct SeriesListView: View {
                                     .transition(.opacity)
                                 }
                             } header: {
-                                CategoryChips(options: [CategoryChips.favorites] + library.library.seriesGroups, selected: $category)
+                                CategoryChips(options: [CategoryChips.favorites] + LocalPrefs.shared.visible(library.library.seriesGroups, "s"), selected: $category)
                                     .background(Theme.background.opacity(0.96))
                             }
                         }

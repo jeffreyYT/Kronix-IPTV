@@ -109,7 +109,7 @@ struct MoviesView: View {
                                     .transition(.opacity)
                                 }
                             } header: {
-                                CategoryChips(options: [CategoryChips.favorites] + library.library.movieGroups, selected: $category)
+                                CategoryChips(options: [CategoryChips.favorites] + LocalPrefs.shared.visible(library.library.movieGroups, "m"), selected: $category)
                                     .background(Theme.background.opacity(0.96))
                             }
                             }

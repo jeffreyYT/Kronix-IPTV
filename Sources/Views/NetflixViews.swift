@@ -622,6 +622,10 @@ struct NewPopularView: View {
         case 1:
             return Array(lib.series.lazy.filter { $0.poster != nil }.prefix(40).map { HomeItem.series($0) })
         default:
+            let wt = WorldTop10.shared.matches(in: lib)
+            if wt.films.count + wt.series.count >= 5 {
+                return Array((wt.films + wt.series).prefix(10))
+            }
             let m = lib.movies.lazy.filter { $0.logo != nil }.prefix(5).map { HomeItem.movie($0) }
             let s = lib.series.lazy.filter { $0.poster != nil && !$0.isCollection }.prefix(5).map { HomeItem.series($0) }
             return Array(zip(m, s).flatMap { [$0, $1] })
@@ -639,7 +643,7 @@ struct NewPopularView: View {
                     HStack(spacing: 8) {
                         tab("🍿 Nieuwe films", 0)
                         tab("📺 Nieuwe series", 1)
-                        tab("🔥 Top 10", 2)
+                        tab("🌍 Top 10", 2)
                     }
                     .padding(.horizontal)
                     .padding(.vertical, 10)

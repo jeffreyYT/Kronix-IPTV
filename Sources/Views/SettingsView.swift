@@ -3,6 +3,9 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var userData: UserDataStore
+    @State private var account: XtreamAccount?
+    @State private var accountLoaded = false
+    @State private var showManage = false
     @EnvironmentObject private var downloadIndex: DownloadIndex
     @EnvironmentObject private var profiles: ProfileStore
     @State private var showAddURL = false
@@ -51,6 +54,51 @@ struct SettingsView: View {
                 } footer: {
                     Text("Houd profielen, Mijn lijst, kijkvoortgang, playlists en instellingen gelijk met de Windows-app.")
                 }
+
+                Section {
+                    if let a = account {
+                        LabeledContent("Geldig tot") {
+                            if let e = a.expires {
+                                Text(e.formatted(.dateTime.day().month(.wide).year()))
+                                    .foregroundStyle(a.daysLeft.map { $0 < 0 ? Color.red : $0 <= 7 ? Color.orange : Color.green } ?? .secondary)
+                            } else {
+                                Text("Geen einddatum").foregroundStyle(.secondary)
+                            }
+                        }
+                        if let d = a.daysLeft, d >= 0 {
+                            LabeledContent("Nog", value: d == 1 ? "1 dag" : "\(d) dagen")
+                        }
+                        LabeledContent("Verbindingen", value: "\(a.activeConnections.isEmpty ? "0" : a.activeConnections) / \(a.maxConnections.isEmpty ? "?" : a.maxConnections)")
+                        LabeledContent("Status", value: a.statusText + (a.trial ? " (proef)" : ""))
+                    } else {
+                        Text(accountLoaded ? "Je provider deelt geen abonnementsgegevens." : "Laden…")
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Abonnement")
+                }
+                .task {
+                    guard !accountLoaded else { return }
+                    let lib = library.library
+                    if let u = (lib.live.first ?? lib.movies.first)?.url {
+                        account = await XtreamService.shared.account(for: u)
+                    }
+                    accountLoaded = true
+                }
+
+                Section {
+                    Button {
+                        showManage = true
+                    } label: {
+                        Label(LocalPrefs.shared.hidden.isEmpty ? "Categorieën beheren" : "Categorieën beheren (\(LocalPrefs.shared.hidden.count) verborgen)",
+                              systemImage: "line.3.horizontal.decrease.circle")
+                    }
+                } header: {
+                    Text("Categorieën")
+                } footer: {
+                    Text("Verberg categorieën die je nooit gebruikt, zoals zenders uit andere landen.")
+                }
+                .sheet(isPresented: $showManage) { HideGroupsSheet() }
 
                 Section("Profiel") {
                     Button {
