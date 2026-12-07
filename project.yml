@@ -43,6 +43,7 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsArbitraryLoadsForMedia: true
+        NSCameraUsageDescription: Kronix IPTV gebruikt de camera alleen om de QR-code voor cloud sync te scannen.
         NSLocalNetworkUsageDescription: Kronix IPTV gebruikt het lokale netwerk om streams af te spelen.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: false

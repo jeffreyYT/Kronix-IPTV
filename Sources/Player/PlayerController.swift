@@ -95,6 +95,7 @@ final class PlayerController: ObservableObject {
 
     func stop() {
         saveProgress()
+        SyncManager.shared.syncSoon(delay: 2)
         timer?.invalidate()
         timer = nil
         cancelCountdown()

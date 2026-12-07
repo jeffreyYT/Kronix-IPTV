@@ -4,6 +4,7 @@ import AVFoundation
 @main
 struct KronixIPTVApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @Environment(\.scenePhase) private var scenePhase
 
     // Bewust geen @StateObject: zo hertekent de hele app niet bij elke kleine wijziging.
     private let library: LibraryStore
@@ -24,6 +25,7 @@ struct KronixIPTVApp: App {
         }
         profiles = p
         library = lib
+        SyncManager.shared.configure(library: lib, userData: ud, profiles: p)
 
         try? AVAudioSession.sharedInstance().setCategory(.ambient)
         try? AVAudioSession.sharedInstance().setActive(true)
@@ -58,8 +60,16 @@ struct KronixIPTVApp: App {
                 .onAppear {
                     playback.configure(library: library, userData: userData, downloads: downloads)
                     library.loadActive()
+                    SyncManager.shared.startAutoSync()
                 }
                 .onOpenURL { url in library.importFile(url) }
+                .onChange(of: scenePhase) { phase in
+                    switch phase {
+                    case .active: SyncManager.shared.syncSoon(delay: 1)
+                    case .background: SyncManager.shared.syncInBackground()
+                    default: break
+                    }
+                }
         }
     }
 }

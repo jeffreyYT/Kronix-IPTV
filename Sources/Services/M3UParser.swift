@@ -268,7 +268,8 @@ enum DisplayName {
     }
 
     static func cleanGroup(_ raw: String) -> String {
-        let cleaned = clean(raw.replacingOccurrences(of: "|", with: " ").replacingOccurrences(of: "_", with: " "))
+        // Eerst tags als "NL |" weghalen, daarna pas scheidingstekens vervangen.
+        let cleaned = prettifyCaps(stripTags(raw).replacingOccurrences(of: "|", with: " ").replacingOccurrences(of: "_", with: " "))
         let collapsed = cleaned.split(separator: " ").joined(separator: " ")
         return collapsed.isEmpty ? raw : collapsed
     }
@@ -280,7 +281,8 @@ enum DisplayName {
 
     private static let acronyms: Set<String> = ["FBI", "CSI", "NCIS", "USA", "UK", "US", "TV", "BBC", "HBO", "NBA", "NFL",
                                                  "UFC", "MMA", "WWE", "CNN", "CIA", "SWAT", "SVU", "MTV", "NYC", "LA", "NY",
-                                                 "DC", "II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII", "NPO", "RTL", "SBS"]
+                                                 "DC", "II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII", "NPO", "RTL", "SBS",
+                                                 "SD", "HD", "FHD", "UHD", "4K", "8K", "HEVC", "HDR", "ESPN", "AMC"]
 
     /// "BREAKING BAD" → "Breaking Bad"; bekende afkortingen (FBI, CSI, NCIS) blijven in hoofdletters.
     private static func prettifyCaps(_ text: String) -> String {

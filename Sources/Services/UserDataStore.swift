@@ -88,6 +88,88 @@ final class UserDataStore: ObservableObject {
         defaults.set(value, forKey: key(base))
     }
 
+    // MARK: - Cloud sync
+
+    struct Snapshot {
+        var favorites: Set<String> = []
+        var progress: [String: WatchProgress] = [:]
+        var seasonPrefs: [String: SeasonPreference] = [:]
+        var autoNext = true
+        var audio: LanguageOption = .automatic
+        var subtitle: LanguageOption = .automatic
+        var subScale: Double = 100
+        var subColor: SubtitleColor = .white
+        var subBg: SubtitleBackground = .clear
+        var hideAdult = false
+
+        /// Vergelijkt inhoudelijk (tijdstempels met een kleine marge door afronding in de sync).
+        func sameContent(as o: Snapshot) -> Bool {
+            guard favorites == o.favorites, seasonPrefs == o.seasonPrefs, autoNext == o.autoNext, audio == o.audio,
+                  subtitle == o.subtitle, subScale == o.subScale, subColor == o.subColor, subBg == o.subBg,
+                  hideAdult == o.hideAdult, progress.count == o.progress.count else { return false }
+            for (k, a) in progress {
+                guard let b = o.progress[k], a.timeMs == b.timeMs, a.durationMs == b.durationMs,
+                      abs(a.updated.timeIntervalSince(b.updated)) < 0.01 else { return false }
+            }
+            return true
+        }
+    }
+
+    private func matchesActive(_ id: String) -> Bool { id.caseInsensitiveCompare(profileID) == .orderedSame }
+
+    /// Gegevens van een willekeurig profiel (ook niet-actieve) zonder het actieve profiel te wisselen.
+    func snapshot(forProfile id: String) -> Snapshot {
+        if matchesActive(id) {
+            return Snapshot(favorites: favorites, progress: progress, seasonPrefs: seasonPrefs, autoNext: autoNext,
+                            audio: defaultAudio, subtitle: defaultSubtitle, subScale: subtitleScale,
+                            subColor: subtitleColor, subBg: subtitleBackground, hideAdult: hideAdult)
+        }
+        func k(_ base: String) -> String { "\(base).\(id)" }
+        var s = Snapshot()
+        s.favorites = Set(defaults.stringArray(forKey: k(Keys.favorites)) ?? [])
+        if let data = try? Data(contentsOf: support.appendingPathComponent("progress.\(id).json")),
+           let p = try? JSONDecoder().decode([String: WatchProgress].self, from: data) { s.progress = p }
+        if let data = defaults.data(forKey: k(Keys.seasonPrefs)),
+           let p = try? JSONDecoder().decode([String: SeasonPreference].self, from: data) { s.seasonPrefs = p }
+        s.autoNext = defaults.object(forKey: k(Keys.autoNext)) as? Bool ?? true
+        s.audio = LanguageOption(rawValue: defaults.string(forKey: k(Keys.audio)) ?? "") ?? .automatic
+        s.subtitle = LanguageOption(rawValue: defaults.string(forKey: k(Keys.subtitle)) ?? "") ?? .automatic
+        let scale = defaults.double(forKey: k(Keys.subScale))
+        s.subScale = scale > 0 ? scale : 100
+        s.subColor = SubtitleColor(rawValue: defaults.string(forKey: k(Keys.subColor)) ?? "") ?? .white
+        s.subBg = SubtitleBackground(rawValue: defaults.string(forKey: k(Keys.subBackground)) ?? "") ?? .clear
+        s.hideAdult = defaults.object(forKey: k(Keys.hideAdult)) as? Bool ?? false
+        return s
+    }
+
+    /// Schrijft gesynchroniseerde gegevens weg; is het het actieve profiel, dan wordt de app direct bijgewerkt.
+    func restore(_ s: Snapshot, forProfile id: String) {
+        // Niets veranderd? Dan ook niets opnieuw tekenen.
+        if s.sameContent(as: snapshot(forProfile: id)) { return }
+        func k(_ base: String) -> String { "\(base).\(id)" }
+        defaults.set(Array(s.favorites), forKey: k(Keys.favorites))
+        if let data = try? JSONEncoder().encode(s.seasonPrefs) { defaults.set(data, forKey: k(Keys.seasonPrefs)) }
+        defaults.set(s.autoNext, forKey: k(Keys.autoNext))
+        defaults.set(s.audio.rawValue, forKey: k(Keys.audio))
+        defaults.set(s.subtitle.rawValue, forKey: k(Keys.subtitle))
+        defaults.set(s.subScale, forKey: k(Keys.subScale))
+        defaults.set(s.subColor.rawValue, forKey: k(Keys.subColor))
+        defaults.set(s.subBg.rawValue, forKey: k(Keys.subBackground))
+        defaults.set(s.hideAdult, forKey: k(Keys.hideAdult))
+        if matchesActive(id) { saveWork?.cancel() }
+        if let data = try? JSONEncoder().encode(s.progress) {
+            try? data.write(to: support.appendingPathComponent("progress.\(id).json"), options: .atomic)
+        }
+        if matchesActive(id) { switchProfile(profileID) }
+    }
+
+    /// Zorgt dat de laatste kijkvoortgang direct op schijf staat (vóór een sync).
+    func flushProgress() {
+        guard let work = saveWork, !work.isCancelled else { return }
+        work.cancel()
+        if let data = try? JSONEncoder().encode(progress) { try? data.write(to: progressURL, options: .atomic) }
+    }
+
     // MARK: - Favorieten
 
     func isFavorite(_ url: String) -> Bool { favorites.contains(url) }
@@ -232,6 +314,16 @@ final class ProfileStore: ObservableObject {
         userData.deleteData(forProfile: profile.id.uuidString)
         if activeID == profile.id, let first = profiles.first { select(first) }
         persist()
+    }
+
+    /// Vervangt de profielenlijst door de gesynchroniseerde lijst.
+    func replaceAll(_ list: [Profile]) {
+        guard !list.isEmpty, list != profiles else { return }
+        let removed = profiles.filter { p in !list.contains { $0.id == p.id } }
+        profiles = list
+        removed.forEach { userData.deleteData(forProfile: $0.id.uuidString) }
+        persist()
+        if let activeID, !list.contains(where: { $0.id == activeID }), let first = list.first { select(first) }
     }
 
     private func persist() {

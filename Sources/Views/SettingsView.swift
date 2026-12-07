@@ -39,6 +39,18 @@ struct SettingsView: View {
                     }
                 }
 
+                Section {
+                    NavigationLink {
+                        SyncSettingsView()
+                    } label: {
+                        SyncRowLabel()
+                    }
+                } header: {
+                    Text("Cloud sync")
+                } footer: {
+                    Text("Houd profielen, Mijn lijst, kijkvoortgang, playlists en instellingen gelijk met de Windows-app.")
+                }
+
                 Section("Profiel") {
                     Button {
                         dismiss()

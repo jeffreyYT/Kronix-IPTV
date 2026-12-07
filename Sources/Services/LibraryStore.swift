@@ -116,7 +116,7 @@ final class LibraryStore: ObservableObject {
     // MARK: - Snelle cache
 
     /// Verhoog dit als de parser verandert, zodat oude caches opnieuw worden opgebouwd.
-    private static let cacheVersion = "KXC4"
+    private static let cacheVersion = "KXC5"
     private static let fieldSep: Character = "\u{1F}"
     private static let recordSep: Character = "\u{1E}"
 
@@ -210,6 +210,24 @@ final class LibraryStore: ObservableObject {
                 self.loadActive()
             }
             completion(ok)
+        }
+    }
+
+    /// Voor cloud sync: playlist op de achtergrond toevoegen zonder de actieve playlist te wisselen.
+    func addPlaylistSilently(name: String, urlString: String) {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !playlists.contains(where: { $0.sourceURL == trimmed }),
+              let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
+        let playlist = Playlist(name: name.isEmpty ? (url.host ?? "Mijn playlist") : name, sourceURL: trimmed, lastUpdated: nil)
+        playlists.append(playlist)
+        let first = activePlaylistID == nil
+        if first { activePlaylistID = playlist.id }
+        persist()
+        download(playlist, silent: true) { ok in
+            guard ok, let i = self.playlists.firstIndex(where: { $0.id == playlist.id }) else { return }
+            self.playlists[i].lastUpdated = Date()
+            self.persist()
+            if playlist.id == self.activePlaylistID { self.loadActive() }
         }
     }
 
