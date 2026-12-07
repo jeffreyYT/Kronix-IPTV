@@ -53,6 +53,7 @@ final class PlayerController: ObservableObject {
     private var pendingSeekMs: Int?
     private var pendingAudio: String?
     private var pendingSubtitle: String??
+    private var backgroundObserver: NSObjectProtocol?
 
     init(entry: MediaEntry, library: LibraryStore, userData: UserDataStore, downloads: DownloadManager) {
         self.entry = entry
@@ -60,11 +61,22 @@ final class PlayerController: ObservableObject {
         self.userData = userData
         self.downloads = downloads
         self.engine = AVEngine()
+        // Zuinig: de app naar de achtergrond (zonder beeld-in-beeld) pauzeert de video, zoals Netflix.
+        // Anders blijft de telefoon op de achtergrond beeld decoderen en wordt hij warm.
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self, !self.engine.isPiPActive, self.engine.isPlaying else { return }
+            self.engine.pause()
+            self.isPlaying = false
+            self.saveProgress()
+        }
     }
 
     deinit {
         timer?.invalidate()
         countdownTimer?.invalidate()
+        if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
     }
 
     // MARK: - Afgeleide waarden
@@ -88,7 +100,8 @@ final class PlayerController: ObservableObject {
         setupRemoteCommands()
         load(entry)
         timer?.invalidate()
-        let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
+        let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in self?.tick() }
+        t.tolerance = 0.2
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }

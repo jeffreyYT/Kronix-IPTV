@@ -513,7 +513,7 @@ struct MatrixRain: View {
 
     var body: some View {
         GeometryReader { geo in
-            TimelineView(.animation) { timeline in
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
                 Canvas { ctx, size in
                     let t = timeline.date.timeIntervalSince(start)
                     let cell: CGFloat = 16

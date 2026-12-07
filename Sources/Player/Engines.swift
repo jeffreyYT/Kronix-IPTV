@@ -115,6 +115,9 @@ final class VLCEngine: NSObject, PlaybackEngine {
         let media = VLCMedia(url: url)
         media.addOption(isLocal ? ":file-caching=600" : ":network-caching=1500")
         media.addOption(":http-reconnect")
+        // Zuinig: hardware-decodering (VideoToolbox) waar mogelijk en geen zware deinterlace-filter.
+        media.addOption(":avcodec-hw=any")
+        media.addOption(":deinterlace=0")
         player.media = media
         player.play()
     }

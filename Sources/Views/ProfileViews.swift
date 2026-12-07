@@ -164,7 +164,10 @@ struct ProfilePickerView: View {
             profiles.select(profile)
             if atLaunch {
                 profiles.launchPick = false
-                profiles.playIntro = UserDefaults.standard.object(forKey: "introEnabled") as? Bool ?? true
+                // Geen intro-animatie in energiebesparingsmodus of als de telefoon al warm is.
+                let warm = ProcessInfo.processInfo.thermalState == .serious || ProcessInfo.processInfo.thermalState == .critical
+                profiles.playIntro = (UserDefaults.standard.object(forKey: "introEnabled") as? Bool ?? true)
+                    && !ProcessInfo.processInfo.isLowPowerModeEnabled && !warm
             }
             withAnimation(.easeInOut(duration: 0.35)) { profiles.showPicker = false }
         }
