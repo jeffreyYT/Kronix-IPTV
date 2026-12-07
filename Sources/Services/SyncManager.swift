@@ -181,6 +181,34 @@ enum SyncMerge {
         return doc
     }
 
+    /// Dubbele profielen (zelfde naam en emoji, bijv. twee keer "Ik" na het koppelen) samenvoegen.
+    /// Het profiel met de laagste id blijft over, zodat alle apparaten dezelfde keuze maken.
+    static func dedupeProfiles(_ doc: inout SyncDoc, now: Double) -> [String: String] {
+        var groups: [String: [String]] = [:]
+        for (id, p) in doc.profiles where p.del != true {
+            let key = p.name.trimmingCharacters(in: .whitespaces).lowercased() + "|" + p.emoji
+            groups[key, default: []].append(id)
+        }
+        var remap: [String: String] = [:]
+        for ids in groups.values where ids.count > 1 {
+            let sorted = ids.sorted()
+            let keep = sorted[0]
+            for id in sorted.dropFirst() {
+                let x = doc.data[keep], y = doc.data[id]
+                doc.data[keep] = SData(fav: merge(x?.fav, y?.fav), prog: mergeProg(x?.prog, y?.prog),
+                                       season: merge(x?.season, y?.season), set: lww(y?.set, x?.set))
+                doc.data[id] = nil
+                if var p = doc.profiles[id] {
+                    p.del = true
+                    p.t = now
+                    doc.profiles[id] = p
+                }
+                remap[id] = keep
+            }
+        }
+        return remap
+    }
+
     static func mergeDocs(_ a: SyncDoc, _ b: SyncDoc?) -> SyncDoc {
         guard let b else { return a }
         var out = SyncDoc()
@@ -448,8 +476,9 @@ final class SyncManager: ObservableObject {
                         }
                     }
                     let now = joining ? 1 : Date().timeIntervalSince1970 * 1000
-                    let merged = SyncMerge.mergeDocs(SyncMerge.stampDoc(cur, shadow: shadow, now: now), remote)
-                    self.apply(merged)
+                    var merged = SyncMerge.mergeDocs(SyncMerge.stampDoc(cur, shadow: shadow, now: now), remote)
+                    let remap = SyncMerge.dedupeProfiles(&merged, now: Date().timeIntervalSince1970 * 1000)
+                    self.apply(merged, remap: remap)
                     return merged
                 }
 
@@ -527,7 +556,7 @@ final class SyncManager: ObservableObject {
         return doc
     }
 
-    private func apply(_ doc: SyncDoc) {
+    private func apply(_ doc: SyncDoc, remap: [String: String] = [:]) {
         guard let profiles, let userData, let library else { return }
         // Profielen
         var live: [Profile] = []
@@ -574,7 +603,9 @@ final class SyncManager: ObservableObject {
             }
             userData.restore(snap, forProfile: p.id.uuidString)
         }
-        profiles.replaceAll(live)
+        let activeKey = profiles.activeID?.uuidString.lowercased() ?? ""
+        let newActive = remap[activeKey].flatMap(UUID.init(uuidString:))
+        profiles.replaceAll(live, preferActive: newActive)
         library.setHideAdult(userData.hideAdult)
 
         // Playlists

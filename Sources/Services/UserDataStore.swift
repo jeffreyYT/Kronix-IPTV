@@ -317,13 +317,20 @@ final class ProfileStore: ObservableObject {
     }
 
     /// Vervangt de profielenlijst door de gesynchroniseerde lijst.
-    func replaceAll(_ list: [Profile]) {
+    func replaceAll(_ list: [Profile], preferActive: UUID? = nil) {
         guard !list.isEmpty, list != profiles else { return }
         let removed = profiles.filter { p in !list.contains { $0.id == p.id } }
         profiles = list
         removed.forEach { userData.deleteData(forProfile: $0.id.uuidString) }
         persist()
-        if let activeID, !list.contains(where: { $0.id == activeID }), let first = list.first { select(first) }
+        if let activeID, !list.contains(where: { $0.id == activeID }) {
+            // Samengevoegd profiel? Dan direct naar het profiel waarin het is opgegaan.
+            if let preferActive, let target = list.first(where: { $0.id == preferActive }) {
+                select(target)
+            } else if let first = list.first {
+                select(first)
+            }
+        }
     }
 
     private func persist() {
